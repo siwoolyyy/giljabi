@@ -28,3 +28,17 @@ python -m pytest -q
 ## 확인하지 못한 사항
 
 실제 로그인된 Claude Code CLI에서 `--restricted`와 도구 허용 목록이 기대대로 적용되는지, WebSearch/WebFetch 출력 이벤트가 현재 파서와 일치하는지는 실행하지 않았다. 수동 스크립트 `python -m scripts.smoke_claude_tools`로 확인할 수 있다. 에이전트별 프롬프트·파이프라인 단계, 본격 Streamlit 화면은 후속 작업 범위다.
+
+## 리뷰 반영
+
+- **B1:** Windows npm `claude.CMD`를 직접 실행하지 않고 같은 npm 설치의 `bin/claude.exe`를 찾아 사용한다. 네이티브 실행 파일이 없으면 명확한 오류를 낸다. 시스템 프롬프트와 가변 JSON 스키마를 stdin에 합쳐 argv에서 제거했다. `structured_output`이 제공되면 사용하고, 그렇지 않은 CLI JSON 결과의 `result` 객체도 읽는다. 수동 smoke 스크립트는 실제 호출 argv와 `--restricted`/`--tools` 보존 여부를 출력한다.
+- **B2:** 계획·빨간펜 근거를 `F3`/`R2` 형식의 `evidence_refs`로 구분하고 형식 검증 및 JSON Schema 패턴을 추가했다.
+- **S1:** 부모가 자식 pid를 상태에 기록하고 자식은 기록을 기다린 후 실행한다. 자식 초기화까지 try/finally로 감싸 오류 상태와 잠금 해제를 보장하며 `job.log`에 stderr를 남긴다. 오래된 pid 없는 잠금은 회수한다.
+- **S2:** 기본 `data/`는 패키지 루트 기준 절대경로이며, 부모가 해석한 경로를 자식의 `GILJABI_DATA`에 전달한다.
+- **S3:** Windows 작업 프로세스에 새 프로세스 그룹과 분리 플래그를, POSIX에는 새 세션을 지정한다.
+- **S4:** 받은 파일 매니페스트를 에이전트 작업 폴더 밖 `runs/<stamp>/<agent>.manifest.json`에 저장하고 제한 여부·시작 시각을 추가했다.
+- **S5:** WebFetch `tool_use_id`에 대응하는 오류 없는 `tool_result`가 있을 때만 URL을 실제 열람 목록에 넣는다.
+- **S6:** `PlanItem.id`, `RedPen.number`/`target_item_id`/검토자 타입, `Task.id`/`week`/`test_file`, `RedPenReport`, `TaskSheet`, 질문 목록과 제외 정보 목록을 계약에 추가했다. 빨간펜은 최대 3개로 제한한다.
+- **NIT 및 테스트 공백:** 정수 Literal JSON 타입, `-`로 시작하는 여정 ID, Windows 예약 에이전트 이름, 오래된 잠금 회수 때의 `FileNotFoundError`, 실제 stream-json 결과 형태를 정리했다. CLI shim·개행·따옴표 인자, 실패한 WebFetch, 프로세스 실패, 경로 일치, 오류 fallback 등 회귀 테스트를 추가했다.
+
+검증: `python -m pytest -q` → **23 passed in 2.37s**. 실제 Claude Code 모델 호출과 Windows 콘솔 종료 후 백그라운드 작업 생존은 이번 자동 테스트에서 실행하지 않았다. CLI의 `--json-schema`는 가변 스키마를 argv에 실어야 하므로 사용하지 않는다. 따라서 출력 스키마는 stdin 지시와 JSON 파싱으로 처리하며, 실제 모델의 스키마 준수 여부는 수동 smoke에서 확인해야 한다.

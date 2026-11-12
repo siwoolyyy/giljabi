@@ -19,23 +19,32 @@ class AgentResult:
     error: str | None = None
 
 
-def _tool_uses(event: dict[str, Any]) -> list[dict[str, Any]]:
-    """Accept Claude's assistant events and raw stream content-block events."""
-    candidates: list[Any] = [event]
+def _message_blocks(event: dict[str, Any]) -> list[dict[str, Any]]:
     message = event.get("message")
-    if isinstance(message, dict):
-        candidates.extend(message.get("content", []))
-    wrapped = event.get("event")
-    if isinstance(wrapped, dict):
-        candidates.append(wrapped.get("content_block", {}))
-    candidates.append(event.get("content_block", {}))
-    return [item for item in candidates if isinstance(item, dict) and item.get("type") == "tool_use"]
+    content = message.get("content", []) if isinstance(message, dict) else []
+    return [block for block in content if isinstance(block, dict)]
+
+
+def _structured_output(event: dict[str, Any]) -> dict[str, Any] | None:
+    value = event.get("structured_output")
+    if isinstance(value, dict):
+        return value
+    # Claude's JSON mode without --json-schema carries the answer in result.
+    raw = event.get("result")
+    if isinstance(raw, str):
+        try:
+            value = json.loads(raw)
+        except json.JSONDecodeError:
+            return None
+        return value if isinstance(value, dict) else None
+    return None
 
 
 def parse_stream_json(stdout: str) -> tuple[dict[str, Any], list[str], list[str]]:
     """Extract the final structured result and actual web tool inputs."""
     output: dict[str, Any] | None = None
-    urls: list[str] = []
+    fetches: list[tuple[str, str]] = []
+    successful_fetches: set[str] = set()
     queries: list[str] = []
     for line in stdout.splitlines():
         if not line.strip():
@@ -46,14 +55,20 @@ def parse_stream_json(stdout: str) -> tuple[dict[str, Any], list[str], list[str]
             continue
         if not isinstance(event, dict):
             continue
-        for tool in _tool_uses(event):
+        for tool in _message_blocks(event):
+            if tool.get("type") == "tool_result":
+                if not tool.get("is_error") and isinstance(tool.get("tool_use_id"), str):
+                    successful_fetches.add(tool["tool_use_id"])
+                continue
+            if tool.get("type") != "tool_use":
+                continue
             inputs = tool.get("input", {})
             if not isinstance(inputs, dict):
                 continue
             if tool.get("name") == "WebFetch":
                 url = inputs.get("url")
-                if isinstance(url, str) and url not in urls:
-                    urls.append(url)
+                if isinstance(url, str) and isinstance(tool.get("id"), str):
+                    fetches.append((tool["id"], url))
             elif tool.get("name") == "WebSearch":
                 query = inputs.get("query")
                 if isinstance(query, str) and query not in queries:
@@ -61,10 +76,31 @@ def parse_stream_json(stdout: str) -> tuple[dict[str, Any], list[str], list[str]
         if event.get("type") == "result":
             if event.get("is_error"):
                 raise RuntimeError(str(event.get("result", "Claude result error"))[:300])
-            output = event.get("structured_output")
+            output = _structured_output(event)
     if not isinstance(output, dict):
         raise ValueError("구조화된 응답(structured_output)이 없습니다")
+    urls: list[str] = []
+    for tool_id, url in fetches:
+        if tool_id in successful_fetches and url not in urls:
+            urls.append(url)
     return output, urls, queries
+
+
+def resolve_claude_executable() -> Path:
+    """Resolve a native executable; never pass free text through a shell shim."""
+    found = shutil.which("claude")
+    if found:
+        path = Path(found)
+        if path.suffix.lower() in {".cmd", ".bat", ".ps1"}:
+            native = path.parent / "node_modules" / "@anthropic-ai" / "claude-code" / "bin" / "claude.exe"
+            if native.is_file():
+                return native.resolve()
+        elif path.is_file():
+            return path.resolve()
+    native = shutil.which("claude.exe")
+    if native and Path(native).is_file():
+        return Path(native).resolve()
+    raise RuntimeError("Claude Code native executable (claude.exe) not found; a .cmd/.bat shim cannot be used safely")
 
 
 class MockLLM:
@@ -81,12 +117,11 @@ class ClaudeCodeAgent:
     label = "claude-code"
 
     def __init__(self, model: str | None = None, effort: str = "low"):
-        self.exe = shutil.which("claude")
-        if self.exe is None:
-            raise RuntimeError("'claude' 명령을 찾을 수 없습니다. 설치하고 로그인했는지 확인하세요.")
+        self.exe = resolve_claude_executable()
         self.model = model
         self.effort = effort
         self.last_error: str | None = None
+        self.last_argv: list[str] = []
 
     def json(self, system: str, user: str, schema: dict, fallback: dict,
              workspace: Path | None = None, *, tools: list[str] | None = None,
@@ -94,11 +129,10 @@ class ClaudeCodeAgent:
         if workspace is None:
             raise ValueError("에이전트 작업 폴더가 필요합니다")
         allowed = list(tools if tools is not None else ["Read", "Write"])
-        args = [self.exe, "-p", "--output-format", "stream-json" if web else "json"]
+        args = [str(self.exe), "-p", "--output-format", "stream-json" if web else "json"]
         if web:
             args.append("--verbose")
-        args += ["--json-schema", json.dumps(schema, ensure_ascii=False),
-                 "--system-prompt", system, "--tools", ",".join(allowed),
+        args += ["--tools", ",".join(allowed),
                  "--allowedTools", ",".join(allowed),
                  "--permission-mode", "acceptEdits", "--strict-mcp-config",
                  "--disable-slash-commands", "--no-session-persistence", "--effort", self.effort]
@@ -106,8 +140,13 @@ class ClaudeCodeAgent:
             args.append("--restricted")
         if self.model:
             args += ["--model", self.model]
+        # Both prompts and the variable schema travel on stdin, never in argv.
+        prompt = (f"[Instructions]\n{system}\n\n[Request]\n{user}\n\n"
+                  f"Return one JSON object matching this schema exactly:\n"
+                  f"{json.dumps(schema, ensure_ascii=False)}")
+        self.last_argv = args.copy()
         try:
-            proc = subprocess.run(args, input=user, cwd=workspace, capture_output=True,
+            proc = subprocess.run(args, input=prompt, cwd=workspace, capture_output=True,
                                   text=True, encoding="utf-8", errors="replace", timeout=AGENT_TIMEOUT_SEC)
             if proc.returncode:
                 raise RuntimeError(f"종료 코드 {proc.returncode}: {(proc.stderr or proc.stdout).strip()[-300:]}")
@@ -117,7 +156,7 @@ class ClaudeCodeAgent:
                 event = json.loads(proc.stdout)
                 if event.get("is_error"):
                     raise RuntimeError(str(event.get("result", "Claude result error"))[:300])
-                output, urls, queries = event.get("structured_output"), [], []
+                output, urls, queries = _structured_output(event), [], []
                 if not isinstance(output, dict):
                     raise ValueError("구조화된 응답(structured_output)이 없습니다")
             self.last_error = None

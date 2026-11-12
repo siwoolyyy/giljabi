@@ -9,7 +9,6 @@ import os
 import subprocess
 import sys
 import time
-import traceback
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
@@ -34,6 +33,11 @@ def _mock_stage(journey: str, progress: Callable[[str], None]) -> None:
     progress("mock 단계 실행 중")
     time.sleep(0.4)
     progress("mock 단계 완료")
+
+
+@register_stage("mock-error")
+def _mock_error_stage(journey: str, progress: Callable[[str], None]) -> None:
+    raise RuntimeError("mock stage failed")
 
 
 def _load_pipeline_stages() -> None:
@@ -89,6 +93,16 @@ def _pid_alive(pid: int | None) -> bool:
         return False
 
 
+def _recent_pidless_launch(status: dict) -> bool:
+    if status.get("state") != "running" or status.get("pid") is not None:
+        return False
+    try:
+        started = datetime.fromisoformat(status["started_at"])
+        return (datetime.now(timezone.utc) - started).total_seconds() < 10
+    except (KeyError, TypeError, ValueError):
+        return False
+
+
 def start_job(journey: str, stage: str) -> subprocess.Popen:
     """Launch one subprocess per journey; reject a second live launch."""
     _load_pipeline_stages()
@@ -102,19 +116,32 @@ def start_job(journey: str, stage: str) -> subprocess.Popen:
     except FileExistsError:
         current = read_status(journey)
         if current and current.get("state") == "running" and (
-            current.get("pid") is None or _pid_alive(current.get("pid"))
+            _recent_pidless_launch(current) or _pid_alive(current.get("pid"))
         ):
             raise RuntimeError("A journey job is already running")
         # A previous process died before cleanup. Restore the launch guard.
-        lock.rmdir()
-        lock.mkdir()
+        try:
+            lock.rmdir()
+        except FileNotFoundError:
+            pass
+        try:
+            lock.mkdir()
+        except FileExistsError as exc:
+            raise RuntimeError("A journey job is already running") from exc
     status = {"stage": stage, "message": "시작 중", "started_at": datetime.now(timezone.utc).isoformat(),
               "state": "running", "error": None, "pid": None}
     try:
         _write_status(journey, status)
-        proc = subprocess.Popen([sys.executable, "-m", "giljabi.jobs", "run", journey, stage],
-                                cwd=Path(__file__).resolve().parent.parent, stdout=subprocess.DEVNULL,
-                                stderr=subprocess.DEVNULL, env=os.environ.copy())
+        env = os.environ.copy()
+        env["GILJABI_DATA"] = str(folder.parent)
+        creation = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.DETACHED_PROCESS}
+                    if os.name == "nt" else {"start_new_session": True})
+        with (folder / "job.log").open("a", encoding="utf-8") as log:
+            proc = subprocess.Popen([sys.executable, "-m", "giljabi.jobs", "run", journey, stage],
+                                    cwd=Path(__file__).resolve().parent.parent, stdout=subprocess.DEVNULL,
+                                    stderr=log, env=env, **creation)
+        status["pid"] = proc.pid
+        _write_status(journey, status)
         return proc
     except Exception as exc:
         status.update(state="error", error=str(exc), message="시작 실패")
@@ -124,23 +151,30 @@ def start_job(journey: str, stage: str) -> subprocess.Popen:
 
 
 def run_stage(journey: str, stage: str) -> None:
-    _load_pipeline_stages()
-    if stage not in STAGES:
-        raise ValueError(f"Unknown stage: {stage}")
-    status = read_status(journey) or {"stage": stage, "started_at": datetime.now(timezone.utc).isoformat()}
-    status.update(state="running", pid=os.getpid(), error=None)
-    _write_status(journey, status)
-
-    def progress(message: str) -> None:
-        status["message"] = message
-        _write_status(journey, status)
-
+    status = {"stage": stage, "started_at": datetime.now(timezone.utc).isoformat()}
     try:
+        # The parent records the child PID before this process changes status.
+        for _ in range(250):
+            current = read_status(journey)
+            if current and current.get("pid") is not None:
+                status = current
+                break
+            time.sleep(0.02)
+        status.update(state="running", pid=os.getpid(), error=None)
+        _write_status(journey, status)
+        _load_pipeline_stages()
+        if stage not in STAGES:
+            raise ValueError(f"Unknown stage: {stage}")
+
+        def progress(message: str) -> None:
+            status["message"] = message
+            _write_status(journey, status)
+
         STAGES[stage](journey, progress)
         status.update(state="done", message="완료")
     except Exception as exc:
         status.update(state="error", message="실패", error=f"{type(exc).__name__}: {exc}")
-        traceback.print_exc()
+        raise
     finally:
         _write_status(journey, status)
         try:

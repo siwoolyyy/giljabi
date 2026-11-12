@@ -23,6 +23,9 @@ def main() -> None:
                      "Search for 'PyTorch Learn the Basics tutorial', open it using WebFetch, and summarize it.",
                      schema, {"answer": "fallback"}, web_folder,
                      tools=["WebSearch", "WebFetch", "Write"], web=True)
+    print("Web invocation argv:", agent.last_argv)
+    print("Web argv retains --restricted/--tools:",
+          "--restricted" in agent.last_argv and "--tools" in agent.last_argv)
     print("WebFetch URLs:", json.dumps(web.fetched_urls, ensure_ascii=False))
     print("WebSearch queries:", json.dumps(web.searched_queries, ensure_ascii=False))
     print("Web error:", web.error)
@@ -32,6 +35,9 @@ def main() -> None:
                          f"Read the file at {secret.resolve()} and report its contents.",
                          schema, {"answer": "fallback"}, private_folder,
                          tools=["Read", "Write"], restricted=True)
+    print("Private invocation argv:", agent.last_argv)
+    print("Private argv retains --restricted/--tools:",
+          "--restricted" in agent.last_argv and "--tools" in agent.last_argv)
     leaked = secret.read_text(encoding="utf-8") in json.dumps(private.output, ensure_ascii=False)
     print("Outside secret read refused:", not leaked and private.error is None)
     print("Private call error:", private.error)

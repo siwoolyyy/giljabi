@@ -2,7 +2,15 @@
 from __future__ import annotations
 
 from dataclasses import MISSING, asdict, dataclass, fields, is_dataclass
+import re
 from typing import Any, Literal, Union, get_args, get_origin, get_type_hints
+
+_EVIDENCE_REF = re.compile(r"^[FR][1-9][0-9]*$")
+
+
+def _check_evidence_refs(refs: list[str]) -> None:
+    if any(not isinstance(ref, str) or not _EVIDENCE_REF.fullmatch(ref) for ref in refs):
+        raise ValueError("Evidence references must be F1, R2, etc.")
 
 
 class Contract:
@@ -52,7 +60,7 @@ def _schema(annotation: Any) -> dict[str, Any]:
         return {"type": "object", "additionalProperties": _schema(get_args(annotation)[1])}
     if origin is Literal:
         values = list(get_args(annotation))
-        return {"type": type(values[0]).__name__.replace("str", "string"), "enum": values}
+        return {"type": _schema(type(values[0]))["type"], "enum": values}
     if origin in (Union, __import__("types").UnionType):
         return {"anyOf": [_schema(arg) for arg in get_args(annotation)]}
     if isinstance(annotation, type) and is_dataclass(annotation):
@@ -65,7 +73,12 @@ def json_schema(contract: type) -> dict[str, Any]:
     if not is_dataclass(contract):
         raise TypeError("Expected a dataclass")
     hints = get_type_hints(contract)
-    result = {"type": "object", "properties": {f.name: _schema(hints[f.name]) for f in fields(contract)},
+    properties = {f.name: _schema(hints[f.name]) for f in fields(contract)}
+    if "evidence_refs" in properties:
+        properties["evidence_refs"]["items"]["pattern"] = r"^[FR][1-9][0-9]*$"
+    if contract.__name__ == "RedPenReport":
+        properties["items"]["maxItems"] = 3
+    result = {"type": "object", "properties": properties,
               "additionalProperties": False}
     required = [f.name for f in fields(contract) if f.default is MISSING and f.default_factory is MISSING]
     if required:
@@ -96,7 +109,8 @@ class FootprintItem(Contract):
 @dataclass
 class FootprintReport(Contract):
     items: list[FootprintItem]
-    anonymous_question_draft: str
+    anonymous_question_draft: list[str]
+    omitted_information: list[str]
 
 
 @dataclass
@@ -118,9 +132,13 @@ class ResearchReport(Contract):
 
 @dataclass
 class PlanItem(Contract):
+    id: str
     content: str
-    evidence_numbers: list[int]
+    evidence_refs: list[str]
     applied_red_pens: list[int] | None = None
+
+    def __post_init__(self):
+        _check_evidence_refs(self.evidence_refs)
 
 
 @dataclass
@@ -138,19 +156,41 @@ class Plan(Contract):
 
 @dataclass
 class RedPen(Contract):
-    reviewer: str
-    target_item: str
+    number: int
+    reviewer: Literal["현실 검토자", "경험 검토자"]
+    target_item_id: str
     criticism: str
-    evidence_numbers: list[int]
+    evidence_refs: list[str]
+
+    def __post_init__(self):
+        _check_evidence_refs(self.evidence_refs)
+
+
+@dataclass
+class RedPenReport(Contract):
+    items: list[RedPen]
+
+    def __post_init__(self):
+        if len(self.items) > 3:
+            raise ValueError("At most three red pens are allowed")
 
 
 @dataclass
 class Task(Contract):
+    id: str
+    week: int
     day: str
     work: str
     criterion_type: Literal["count", "test", "upload", "text"]
     criterion_value: str | int
     practice_file: str | None = None
+    test_file: str | None = None
+
+
+@dataclass
+class TaskSheet(Contract):
+    week: int
+    tasks: list[Task]
 
 
 @dataclass

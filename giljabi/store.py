@@ -10,11 +10,12 @@ from typing import Any, TypeVar
 from .schemas import Contract
 
 T = TypeVar("T", bound=Contract)
-_SAFE_NAME = re.compile(r"^[\w가-힣-]+$", re.UNICODE)
+_SAFE_NAME = re.compile(r"^[\w가-힣][\w가-힣-]*$", re.UNICODE)
 
 
 def data_root() -> Path:
-    return Path(os.environ.get("GILJABI_DATA", "data")).expanduser().resolve()
+    configured = os.environ.get("GILJABI_DATA")
+    return (Path(configured).expanduser() if configured else Path(__file__).resolve().parent.parent / "data").resolve()
 
 
 def journey_dir(journey: str) -> Path:
