@@ -3,12 +3,14 @@ from __future__ import annotations
 
 import os
 import re
+import shutil
 from copy import deepcopy
 from datetime import date
 from pathlib import Path
 from uuid import uuid4
 
-from .jobs import _write_status, read_status, run_stage, start_job
+from .jobs import (_pid_alive, _recent_pidless_launch, _write_status,
+                   read_status, run_stage, start_job)
 from .schemas import Plan
 from .store import data_root, journey_dir, load_json, save_json
 
@@ -32,8 +34,11 @@ def exists(journey: str, name: str) -> bool:
     return (journey_dir(journey) / name).is_file()
 
 
-def stage(journey: str, name: str) -> None:
-    if os.getenv("GILJABI_SYNC_JOBS") == "1":
+_TASK_ID = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
+
+
+def stage(journey: str, name: str, *, background: bool = False) -> None:
+    if os.getenv("GILJABI_SYNC_JOBS") == "1" and not background:
         _write_status(journey, {"stage": name, "state": "running", "pid": os.getpid(),
                                 "message": "시작 중", "error": None})
         run_stage(journey, name)
@@ -42,18 +47,46 @@ def stage(journey: str, name: str) -> None:
 
 
 def stage_status(journey: str) -> dict | None:
-    return read_status(journey)
+    status = read_status(journey)
+    if status and status.get("state") == "running" and not (
+        _recent_pidless_launch(status) or _pid_alive(status.get("pid"))
+    ):
+        return {**status, "state": "error", "error": "작업이 중단되었습니다. 다시 시도해 주세요.",
+                "message": "중단됨"}
+    return status
 
 
-def confirm_plan(journey: str, edits: dict[str, str] | None = None) -> None:
-    plan = deepcopy(load_json(journey, "plan_v2.json", Plan).to_dict())
+def confirm_plan(journey: str, edits: dict[str, str] | None = None, *, cycle: int = 1) -> None:
+    source = "plan_v2.json" if cycle == 1 else f"plan_v2_c{cycle}.json"
+    target = "confirmed_plan.json" if cycle == 1 else f"confirmed_plan_c{cycle}.json"
+    plan = deepcopy(load_json(journey, source, Plan).to_dict())
     for week in plan["weeks"]:
         for item in week["items"]:
             if edits and item["id"] in edits:
                 item["content"] = edits[item["id"]].strip()
                 if not item["content"]:
                     raise ValueError("계획 항목은 비워둘 수 없습니다")
-    save_json(journey, "confirmed_plan.json", Plan.from_dict(plan))
+    save_json(journey, target, Plan.from_dict(plan))
+
+
+def practice_journey(source: str) -> str:
+    """Clone a journey for synthetic outcomes without touching real results."""
+    original = journey_dir(source)
+    if not (original / "tasks_week1.json").is_file():
+        raise ValueError("과제가 만들어진 여정만 연습할 수 있습니다")
+    practice = f"practice-{uuid4().hex[:12]}"
+    target = journey_dir(practice)
+    shutil.copytree(original, target, ignore=shutil.ignore_patterns(
+        "runs", "private", "submissions", ".job.lock", "job.log", "status.json",
+        "results_week*.json", "conditions.json", "week1_summary.json", "week1_facts.json",
+        "tasks_week2.json", "path_history.json", "path_entry.json", "next_two_weeks.json",
+        "next_plan.json", "*_c2.json", "research_c2_approved.json", "cycle_state.json"))
+    record = load_json(practice, "record.json")
+    record["goal"] += " (연습용 여정)"
+    save_json(practice, "record.json", record)
+    save_json(practice, "settings.json", {"engine": "mock", "practice": True,
+                                          "source_journey": source})
+    return practice
 
 
 def manifest_rows(journey: str) -> list[dict]:
@@ -77,9 +110,13 @@ def validation_count(journey: str, *names: str) -> int:
 def save_submission(journey: str, week: int, task_id: str, filename: str, content: bytes) -> Path:
     """Store a user submission under its task, never in the generated exercise folder."""
     safe = Path(filename).name
-    if safe != filename or safe in {"", ".", ".."}:
+    if (not _TASK_ID.fullmatch(task_id) or safe != filename or safe in {"", ".", ".."}
+            or week < 1):
         raise ValueError("잘못된 파일 이름")
-    target = journey_dir(journey) / "submissions" / f"week{week}" / task_id / safe
+    root = journey_dir(journey).resolve()
+    target = (root / "submissions" / f"week{week}" / task_id / safe).resolve()
+    if not target.is_relative_to(root):
+        raise ValueError("여정 밖에 제출할 수 없습니다")
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_bytes(content)
     return target

@@ -30,3 +30,25 @@
 
 - 실제 로그인된 Claude Code CLI로 수 분간 실행하는 여정은 확인하지 않았다. mock 전체 흐름과 기존 파이프라인 테스트로 검증했다.
 - 실제 브라우저에서의 시각적 배치는 확인하지 않았다. Streamlit AppTest와 headless 기동으로 기능·렌더링 오류를 확인했다.
+
+## 리뷰 반영 (R3)
+
+- **B1:** `python -m giljabi.jobs` 진입점이 정식 `giljabi.jobs` 모듈의 레지스트리로 단계를 실행하도록 수정했다. 실제 `start_job("footprint")` 자식 프로세스에서 `done`과 보고서 파일 생성을 확인하는 회귀 테스트 및 동기 환경변수 없는 AppTest를 추가했다.
+- **S1:** `running` 작업의 PID가 죽었으면 화면에서 중단 오류로 표시하고 단계 재시도 버튼을 제공한다.
+- **S2:** 과제·걸어온 길을 포함한 모든 화면 상단에 마지막 단계 오류와 재시도를 표시한다. 결산 뒤 `next_plan.json`이 없으면 필요한 선행 파일에 따라 `next_plan` 또는 `wrapup`을 다시 실행할 수 있다.
+- **S3:** 테스트 모드는 원본을 복사한 별도 **연습용 여정**을 만들고 `demo` 단계를 실제 백그라운드 프로세스로 시작한다. 원본 제출 결과 보존을 AppTest로 확인했다.
+- **S4:** 첫 화면·계획 확정 직전·README에 과제 생성 시 AI 생성 테스트와 참고 정답이 열람 전에 로컬에서 실행된다는 사실과 실행 제한을 명시했다.
+- **S5:** 모델의 과제 ID는 저장 전에 안전한 형식으로 정규화하고 중복 ID를 교체한다. 제출 경로에서도 ID 형식과 여정 폴더 포함 여부를 검사한다.
+- **S6:** `.streamlit/config.toml`의 기본 주소를 `localhost`로 제한하고 README 실행 명령에도 `--server.address localhost`를 넣었다.
+- **S7:** 결산 후 **다음 2주 시작**에서 2주기 발자국보고서 → 질문 승인 → 새 조사 스냅샷 → 계획 v1 → 두 독립 검토자의 빨간펜 → v2 → 사람의 계획 확정으로 이어진다. 결산 초안이 참조한 기존 `research_c2.json`은 보존하고 새 승인 조사는 `research_c2_approved.json`으로 분리했다.
+
+### 재검증
+
+- `python -m pytest -q tests/test_app.py tests/test_background.py`: **7 passed**. 백그라운드 실제 프로세스, 오류 재시도 표시, 연습용 여정 원본 보존, 두 번째 사이클 진입 및 v2 확정을 포함한다.
+- `python -m pytest -q`: **47 passed in 79.46s**.
+- `streamlit run app.py --server.headless true --server.address localhost --server.port 8766`: **URL `http://localhost:8766`만 출력**, 기동 오류 없음.
+- `python -m py_compile app.py views/journey.py giljabi/ui.py giljabi/jobs.py giljabi/cycle2.py giljabi/pipeline.py`: 통과.
+
+### 남은 확인
+
+- 실제 Claude Code 엔진과 사용자 브라우저의 시각적 배치는 확인하지 않았다.

@@ -1,9 +1,11 @@
 """A user can complete the mock journey from Streamlit alone."""
 from __future__ import annotations
 
+import time
+
 from streamlit.testing.v1 import AppTest
 
-from giljabi import mock_data, ui
+from giljabi import jobs, mock_data, ui
 from giljabi.store import load_json
 
 
@@ -20,6 +22,17 @@ def _assert_clean(app: AppTest) -> None:
     assert not app.exception, [str(x.value) for x in app.exception]
 
 
+def _wait_done(journey: str) -> None:
+    deadline = time.monotonic() + 90
+    while time.monotonic() < deadline:
+        status = jobs.read_status(journey)
+        if status and status["state"] in {"done", "error"}:
+            assert status["state"] == "done", status
+            return
+        time.sleep(0.1)
+    raise AssertionError("background stage did not finish")
+
+
 def test_mock_journey_in_streamlit(tmp_path, monkeypatch):
     monkeypatch.setenv("GILJABI_DATA", str(tmp_path))
     monkeypatch.setenv("GILJABI_SYNC_JOBS", "1")
@@ -31,7 +44,7 @@ def test_mock_journey_in_streamlit(tmp_path, monkeypatch):
     journey = app.session_state["journey"]
     assert journey
     assert any("웹에 보낼 질문 승인" in heading.value for heading in app.header)
-    _widget(app.text_input, "question_0").set_value("익명화한 첫 질문")
+    _widget(app.text_input, "question_1_0").set_value("익명화한 첫 질문")
     _button(app, "선택한 질문 승인").click().run()
     _assert_clean(app)
     assert load_json(journey, "approved_questions.json")[0] == "익명화한 첫 질문"
@@ -56,14 +69,32 @@ def test_mock_journey_in_streamlit(tmp_path, monkeypatch):
     _assert_clean(app)
     assert any("결과: 통과" in text.value for text in app.markdown)
     assert load_json(journey, "results_week1.json")[0]["completed"] is True
+    original_results = load_json(journey, "results_week1.json")
     _widget(app.toggle, "test_mode").set_value(True).run()
-    _button(app, "가짜 2주 기록 채우고 결산").click().run()
+    _button(app, "연습용 여정에서 가짜 2주 결산").click().run()
+    _assert_clean(app)
+    practice = app.session_state["journey"]
+    assert practice != journey
+    assert load_json(journey, "results_week1.json") == original_results
+    _wait_done(practice)
+    app.run()
     _assert_clean(app)
     assert any("걸어온 길" in heading.value for heading in app.header)
-    assert load_json(journey, "path_history.json")[0]["marker"] == "●"
+    assert load_json(practice, "path_history.json")[0]["marker"] == "●"
+    _button(app, "다음 2주 시작").click().run()
+    _assert_clean(app)
+    assert any("웹에 보낼 질문 승인" in heading.value for heading in app.header)
+    _widget(app.text_input, "question_2_0").set_value("두 번째 사이클 질문")
+    _button(app, "선택한 질문 승인").click().run()
+    _assert_clean(app)
+    assert load_json(practice, "approved_questions_c2.json")[0] == "두 번째 사이클 질문"
+    assert any("다음 2주 계획 · 빨간펜 검토" in heading.value for heading in app.header)
+    assert any("스냅샷: research_c2_approved.json" in caption.value for caption in app.caption)
+    _button(app, "다음 2주 계획 확정").click().run()
+    assert load_json(practice, "confirmed_plan_c2.json")["version"] == 2
     # A new app session recovers the journey from its persisted folder.
     reopened = AppTest.from_file("app.py", default_timeout=60).run()
-    _widget(reopened.selectbox, "journey_selection").set_value(journey).run()
+    _widget(reopened.selectbox, "journey_selection").set_value(practice).run()
     _assert_clean(reopened)
     assert any("걸어온 길" in heading.value for heading in reopened.header)
 
@@ -73,3 +104,42 @@ def test_all_skipped_is_shown_as_incomplete():
 
     assert _result_label({"completed": False, "observed_value": "0/2", "skipped_count": 2}) == "미완료(건너뜀)"
     assert _result_label({"completed": False, "observed_value": "1/2", "skipped_count": 1}) == "미완료"
+
+
+def test_dead_running_job_shows_retry(tmp_path, monkeypatch):
+    from giljabi.store import save_json
+
+    monkeypatch.setenv("GILJABI_DATA", str(tmp_path))
+    monkeypatch.setenv("GILJABI_SYNC_JOBS", "1")
+    journey = ui.new_journey("죽은 작업", {}, "mock")
+    save_json(journey, "status.json", {"stage": "footprint", "state": "running", "pid": 999999,
+                                       "message": "시작 중"})
+    app = AppTest.from_file("app.py", default_timeout=60).run()
+    _widget(app.selectbox, "journey_selection").set_value(journey).run()
+    _assert_clean(app)
+    assert any("작업이 중단되었습니다" in error.value for error in app.error)
+    _button(app, "단계 다시 시도").click().run()
+    _assert_clean(app)
+    assert any("웹에 보낼 질문 승인" in heading.value for heading in app.header)
+
+
+def test_failed_stage_visible_on_tasks_and_history(tmp_path, monkeypatch):
+    from giljabi.store import save_json
+
+    monkeypatch.setenv("GILJABI_DATA", str(tmp_path))
+    journey = ui.new_journey("실패 표시", {}, "mock")
+    save_json(journey, "tasks_week1.json", {"week": 1, "tasks": []})
+    save_json(journey, "status.json", {"stage": "weekly", "state": "error", "error": "sample failure"})
+    app = AppTest.from_file("app.py", default_timeout=30).run()
+    _widget(app.selectbox, "journey_selection").set_value(journey).run()
+    _assert_clean(app)
+    assert any("weekly 단계 실패" in error.value for error in app.error)
+    _button(app, "단계 다시 시도")
+    save_json(journey, "path_history.json", [{"period": "1–2주", "goal": "실패 표시", "marker": "◐",
+                                             "completed_tasks": 1, "passed_tests": 0}])
+    save_json(journey, "status.json", {"stage": "next_plan", "state": "error", "error": "sample failure"})
+    app.run()
+    _assert_clean(app)
+    assert any("next_plan 단계 실패" in error.value for error in app.error)
+    _button(app, "단계 다시 시도")
+    _button(app, "다음 2주 초안 만들기")

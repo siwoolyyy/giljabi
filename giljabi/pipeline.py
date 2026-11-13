@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import re
+from copy import deepcopy
 from pathlib import Path
 from typing import Any, Callable
 
@@ -17,6 +19,7 @@ from .store import journey_dir, load_json, save_json
 Progress = Callable[[str], None]
 READ_WRITE = ["Read", "Write"]
 WEB_WRITE = ["WebSearch", "WebFetch", "Write"]
+_SAFE_TASK_ID = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 FILE_MEANINGS = {
     "record.json": "처음 질문 답과 목표를 담은 내 기록",
     "footprint.json": "발자국보고서; 항목 번호 F1, F2처럼 인용",
@@ -358,6 +361,31 @@ def _task_fallback(week: int) -> dict:
     return {"sheet": sheet, "files": files, "solutions": solutions}
 
 
+def _normalize_task_ids(raw: dict) -> dict:
+    """Replace unsafe or duplicate model IDs before they reach file paths or UI keys."""
+    result = deepcopy(raw)
+    used: set[str] = set()
+    remapped: dict[str, str] = {}
+    for index, item in enumerate(result["sheet"]["tasks"], 1):
+        old = item.get("id")
+        if not isinstance(old, str) or not _SAFE_TASK_ID.fullmatch(old) or old in used:
+            candidate = f"task_{index}"
+            serial = 1
+            while candidate in used:
+                candidate = f"task_{index}_{serial}"
+                serial += 1
+            if not _SAFE_TASK_ID.fullmatch(candidate):
+                raise ValueError("Too many tasks to assign a safe ID")
+            item["id"] = candidate
+            if isinstance(old, str) and old not in remapped and old not in used:
+                remapped[old] = candidate
+        used.add(item["id"])
+    for solution in result.get("solutions", []):
+        if isinstance(solution, dict) and solution.get("task_id") in remapped:
+            solution["task_id"] = remapped[solution["task_id"]]
+    return result
+
+
 def _author_tasks(journey: str, week: int, previous: str | None = None) -> None:
     files = ["confirmed_plan.json"]
     if previous:
@@ -376,6 +404,7 @@ def _author_tasks(journey: str, week: int, previous: str | None = None) -> None:
         raw, _ = _invoke(journey, "task_author", files, schema, fallback,
                          user=f"{week}주차 과제. 지난주 결과의 사실만 반영하라. 재출제 시도 {attempt}/2.",
                          private_fields=("solutions",))
+        raw = _normalize_task_ids(raw)
         sheet = TaskSheet.from_dict(raw["sheet"])
         if sheet.week != week or any(task.week != week for task in sheet.tasks):
             raise ValueError("Task week mismatch")
@@ -542,3 +571,9 @@ def run_demo_weeks(journey: str) -> None:
     weekly(journey)
     fill_demo_results(journey, 2)
     wrapup(journey)
+
+
+@register_stage("demo")
+def demo(journey: str, progress: Progress = lambda _: None) -> None:
+    progress("연습용 여정의 가짜 2주 결과 생성 중")
+    run_demo_weeks(journey)

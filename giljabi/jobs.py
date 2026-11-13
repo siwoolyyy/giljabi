@@ -44,6 +44,7 @@ def _load_pipeline_stages() -> None:
     """The pipeline module can register additional stages when it is added."""
     if importlib.util.find_spec("giljabi.pipeline") is not None:
         importlib.import_module("giljabi.pipeline")
+    importlib.import_module("giljabi.cycle2")
 
 
 def _status_file(journey: str) -> Path:
@@ -189,7 +190,10 @@ def main() -> None:
     parser.add_argument("journey")
     parser.add_argument("stage")
     args = parser.parse_args()
-    run_stage(args.journey, args.stage)
+    # -m executes this file as __main__; pipeline decorators import the canonical
+    # giljabi.jobs module. Run against that same registry instance.
+    from giljabi import jobs as registry
+    registry.run_stage(args.journey, args.stage)
 
 
 if __name__ == "__main__":

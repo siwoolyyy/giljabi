@@ -23,9 +23,9 @@ def _jump() -> None:
     st.rerun()
 
 
-def _launch(journey: str, name: str) -> None:
+def _launch(journey: str, name: str, *, background: bool = False) -> None:
     try:
-        ui.stage(journey, name)
+        ui.stage(journey, name, background=background)
     except Exception as exc:
         st.error(f"{name} 단계 실행 실패: {exc}")
     else:
@@ -33,7 +33,7 @@ def _launch(journey: str, name: str) -> None:
 
 
 def _privacy() -> None:
-    st.info("개인정보: Claude Code 엔진을 쓰면 입력한 기록이 Anthropic으로 전송됩니다. 웹 검색에는 내가 승인한 익명 질문만 보냅니다. 코드 과제 채점 때 AI가 만든 pytest 테스트 코드를 내 컴퓨터에서 자동 실행합니다. 실행 전에 연습파일과 테스트 파일을 열어볼 수 있습니다.")
+    st.info("개인정보: Claude Code 엔진을 쓰면 입력한 기록이 Anthropic으로 전송됩니다. 웹 검색에는 내가 승인한 익명 질문만 보냅니다. 과제를 만들 때 AI가 쓴 테스트와 참고 정답을 검증하려고 내 컴퓨터에서 즉시 실행합니다. 코드 과제 채점 때도 AI가 만든 pytest 테스트를 실행합니다. 연습파일과 테스트 파일은 열어볼 수 있지만 생성 시 검증은 먼저 실행됩니다. 최소 환경변수와 60초 제한이 적용되며 운영체제 수준 격리는 없습니다.")
 
 
 def _difference() -> None:
@@ -81,8 +81,6 @@ def _progress(journey: str, next_stage: str | None = None) -> None:
             st.progress(0.5, text="백그라운드에서 작업 중")
         elif status.get("state") == "error":
             st.error(status.get("error") or "단계 실행 실패")
-            if st.button("단계 다시 시도"):
-                _launch(journey, status["stage"])
         elif status.get("state") == "done":
             st.success("단계 완료")
     else:
@@ -98,26 +96,26 @@ def _progress(journey: str, next_stage: str | None = None) -> None:
 @st.fragment(run_every="3s")
 def _progress_fragment(journey: str, next_stage: str | None = None) -> None:
     status = ui.stage_status(journey)
-    if status and status.get("state") == "done":
+    if status and status.get("state") != "running":
         st.rerun(scope="app")
     _progress(journey, next_stage)
 
 
-def _questions(journey: str) -> None:
+def _questions(journey: str, *, cycle: int = 1) -> None:
     st.header("웹에 보낼 질문 승인")
-    footprint = load_json(journey, "footprint.json")
+    footprint = load_json(journey, "footprint.json" if cycle == 1 else f"footprint_c{cycle}.json")
     st.caption("질문을 체크하거나 수정하고, 보내고 싶지 않은 질문은 삭제하세요.")
     st.write("보내지 않는 정보: " + ", ".join(footprint.get("omitted_information", [])))
-    with st.form("question_approval"):
+    with st.form(f"question_approval_c{cycle}"):
         selected = []
         for index, question in enumerate(footprint["anonymous_question_draft"]):
             col1, col2, col3 = st.columns([1, 1, 8])
             with col1:
-                keep = st.checkbox("보냄", value=True, key=f"keep_{index}")
+                keep = st.checkbox("보냄", value=True, key=f"keep_{cycle}_{index}")
             with col2:
-                remove = st.checkbox("삭제", key=f"remove_{index}")
+                remove = st.checkbox("삭제", key=f"remove_{cycle}_{index}")
             with col3:
-                edited = st.text_input(f"질문 {index + 1}", value=question, key=f"question_{index}")
+                edited = st.text_input(f"질문 {index + 1}", value=question, key=f"question_{cycle}_{index}")
             if keep and not remove and edited.strip():
                 selected.append(edited.strip())
         approved = st.form_submit_button("선택한 질문 승인")
@@ -125,8 +123,9 @@ def _questions(journey: str) -> None:
         if not selected:
             st.error("보낼 질문을 하나 이상 선택해 주세요.")
         else:
-            save_json(journey, "approved_questions.json", selected)
-            _launch(journey, "research")
+            save_json(journey, "approved_questions.json" if cycle == 1 else
+                      f"approved_questions_c{cycle}.json", selected)
+            _launch(journey, "research" if cycle == 1 else f"research_c{cycle}")
 
 
 def _evidence(journey: str, document: Plan | RedPenReport, refs: list[str], prefix: str) -> None:
@@ -149,7 +148,7 @@ def _evidence(journey: str, document: Plan | RedPenReport, refs: list[str], pref
                     st.caption(f"스냅샷: {source}")
 
 
-def _plan_items(journey: str, plan: Plan, pens: list | None = None) -> None:
+def _plan_items(journey: str, plan: Plan, pens: list | None = None, *, cycle: int = 1) -> None:
     for week in plan.weeks:
         st.subheader(f"{week.week}주차")
         for item in week.items:
@@ -159,42 +158,52 @@ def _plan_items(journey: str, plan: Plan, pens: list | None = None) -> None:
             for pen in pens or []:
                 if pen.target_item_id == item.id:
                     st.error(f"빨간펜 {pen.id} · {pen.reviewer}: {pen.criticism} (근거 {', '.join(pen.evidence_refs)})")
-                    report_name = "red_pen_practical.json" if pen.id.startswith("P") else "red_pen_experience.json"
+                    kind = "red_pen_practical" if pen.id.startswith("P") else "red_pen_experience"
+                    report_name = f"{kind}.json" if cycle == 1 else f"{kind}_c{cycle}.json"
                     report = load_json(journey, report_name, RedPenReport)
                     _evidence(journey, report, pen.evidence_refs, pen.id)
             if item.applied_red_pens:
                 st.success("반영한 빨간펜: " + ", ".join(item.applied_red_pens))
 
 
-def _plan(journey: str) -> None:
-    st.header("2주 계획 · 빨간펜 검토")
-    v1 = load_json(journey, "plan_v1.json", Plan)
-    v2 = load_json(journey, "plan_v2.json", Plan)
-    pens = (load_json(journey, "red_pen_practical.json", RedPenReport).items +
-            load_json(journey, "red_pen_experience.json", RedPenReport).items)
-    st.metric("검증으로 버려진 항목", ui.validation_count(journey, "research", "plan_v1", "red_pen_practical", "red_pen_experience", "plan_v2"))
+def _plan(journey: str, *, cycle: int = 1) -> None:
+    st.header("2주 계획 · 빨간펜 검토" if cycle == 1 else "다음 2주 계획 · 빨간펜 검토")
+    suffix = "" if cycle == 1 else f"_c{cycle}"
+    v1 = load_json(journey, f"plan_v1{suffix}.json", Plan)
+    v2 = load_json(journey, f"plan_v2{suffix}.json", Plan)
+    pens = (load_json(journey, f"red_pen_practical{suffix}.json", RedPenReport).items +
+            load_json(journey, f"red_pen_experience{suffix}.json", RedPenReport).items)
+    st.metric("검증으로 버려진 항목", ui.validation_count(journey, *(f"{name}{suffix}" for name in
+        ("research", "plan_v1", "red_pen_practical", "red_pen_experience", "plan_v2"))))
     col1, col2 = st.columns(2)
     with col1:
         st.subheader("초안 v1")
-        _plan_items(journey, v1, pens)
+        _plan_items(journey, v1, pens, cycle=cycle)
     with col2:
         st.subheader("수정안 v2")
         _plan_items(journey, v2)
-    if st.button("이대로 시작"):
-        ui.confirm_plan(journey)
-        _launch(journey, "tasks")
+    st.caption("계획 확정 뒤 과제를 만들 때 AI 생성 테스트와 참고 정답이 내 컴퓨터에서 먼저 실행되어 검증됩니다.")
+    if st.button("이대로 시작" if cycle == 1 else "다음 2주 계획 확정"):
+        ui.confirm_plan(journey, cycle=cycle)
+        if cycle == 1:
+            _launch(journey, "tasks")
+        else:
+            _jump()
     with st.expander("내가 고치기"):
-        with st.form("edit_plan"):
+        with st.form(f"edit_plan_c{cycle}"):
             edits = {item.id: st.text_area(f"{week.week}주차 · {item.id}", item.content,
-                                           key=f"edit_{item.id}")
+                                           key=f"edit_{cycle}_{item.id}")
                      for week in v2.weeks for item in week.items}
             if st.form_submit_button("수정 계획 확정"):
                 try:
-                    ui.confirm_plan(journey, edits)
+                    ui.confirm_plan(journey, edits, cycle=cycle)
                 except ValueError as exc:
                     st.error(str(exc))
                 else:
-                    _launch(journey, "tasks")
+                    if cycle == 1:
+                        _launch(journey, "tasks")
+                    else:
+                        _jump()
 
 
 def _permissions(journey: str) -> None:
@@ -315,6 +324,24 @@ def _history(journey: str) -> None:
     if ui.exists(journey, "next_plan.json"):
         st.subheader("다음 2주 길 초안")
         _plan_items(journey, load_json(journey, "next_plan.json", Plan))
+        if ui.exists(journey, "confirmed_plan_c2.json"):
+            st.success("다음 2주 계획을 확정했습니다.")
+        elif not ui.exists(journey, "cycle_state.json") and st.button("다음 2주 시작"):
+            save_json(journey, "cycle_state.json", {"cycle": 2})
+            _jump()
+    elif not ui.exists(journey, "confirmed_plan_c2.json"):
+        st.warning("다음 2주 초안이 아직 없습니다.")
+        if st.button("다음 2주 초안 만들기"):
+            ready = all(ui.exists(journey, name) for name in
+                        ("next_two_weeks.json", "footprint_c2.json", "research_c2.json"))
+            _launch(journey, "next_plan" if ready else "wrapup")
+
+
+def _error_banner(journey: str, status: dict | None) -> None:
+    if status and status.get("state") == "error":
+        st.error(f"{status.get('stage', '작업')} 단계 실패: {status.get('error') or '알 수 없는 오류'}")
+        if st.button("단계 다시 시도"):
+            _launch(journey, status["stage"], background=status["stage"] == "demo")
 
 
 def _comparison(journey: str) -> None:
@@ -344,7 +371,10 @@ def render_app() -> None:
     st.title("🧭 길잡이")
     _privacy()
     _difference()
-    journey = st.session_state.get("journey")
+    switch_to = st.session_state.pop("switch_to", None)
+    if switch_to:
+        st.session_state["journey_selection"] = switch_to
+    journey = switch_to or st.session_state.get("journey")
     with st.sidebar:
         st.header("여정")
         all_journeys = ui.journeys()
@@ -357,15 +387,18 @@ def render_app() -> None:
         else:
             journey = selected
             st.session_state.journey = journey
-        test_mode = st.toggle("테스트 모드", key="test_mode", help="가짜 2주 기록을 채우고 즉시 결산합니다.")
+        test_mode = st.toggle("테스트 모드", key="test_mode", help="별도 연습용 여정에서 가짜 결과를 만듭니다.")
         compare_mode = st.toggle("비교 모드", key="compare_mode", help="단일 에이전트와 길잡이 v2를 나란히 봅니다.")
         if journey and test_mode and ui.exists(journey, "tasks_week1.json"):
-            if st.button("가짜 2주 기록 채우고 결산"):
+            st.caption("원본을 보존하고 별도 연습용 여정에서 백그라운드로 실행합니다.")
+            if st.button("연습용 여정에서 가짜 2주 결산"):
                 try:
-                    pipeline.run_demo_weeks(journey)
+                    practice = ui.practice_journey(journey)
+                    ui.stage(practice, "demo", background=True)
                 except Exception as exc:
                     st.error(f"테스트 모드 실패: {exc}")
                 else:
+                    st.session_state.switch_to = practice
                     _jump()
     if not journey:
         _home()
@@ -376,10 +409,25 @@ def render_app() -> None:
     if status and status.get("state") == "running":
         _progress_fragment(journey)
         return
-    if compare_mode and ui.exists(journey, "plan_v2.json"):
+    _error_banner(journey, status)
+    cycle2_started = ui.exists(journey, "cycle_state.json")
+    if compare_mode and not cycle2_started and ui.exists(journey, "plan_v2.json"):
         _comparison(journey)
         return
-    if ui.exists(journey, "path_history.json"):
+    if cycle2_started and not ui.exists(journey, "confirmed_plan_c2.json"):
+        if ui.exists(journey, "plan_v2_c2.json"):
+            _plan(journey, cycle=2)
+        elif ui.exists(journey, "approved_questions_c2.json"):
+            if (ui.exists(journey, "research_c2_approved.json") and status and
+                    status.get("stage") == "research_c2" and status.get("state") == "done"):
+                _launch(journey, "plan_c2")
+            elif ui.exists(journey, "research_c2_approved.json"):
+                _progress(journey, "plan_c2")
+            else:
+                _progress(journey, "research_c2")
+        else:
+            _questions(journey, cycle=2)
+    elif ui.exists(journey, "path_history.json"):
         _history(journey)
     elif ui.exists(journey, "tasks_week2.json"):
         _tasks(journey, 2)
