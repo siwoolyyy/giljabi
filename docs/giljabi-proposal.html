@@ -1,0 +1,259 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>길잡이 기획 제안</title>
+<link rel="preconnect" href="https://fonts.googleapis.com/">
+<link rel="preconnect" href="https://fonts.gstatic.com/" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Nanum+Myeongjo:wght@400;700;800&family=Noto+Serif+KR:wght@400;600;700&family=JetBrains+Mono:wght@400;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
+<style>
+/* ═══════════════════════════════════════════════════════════════
+ * 단테랩스 디자인 시스템 v2 · Tokens (브랜드 2026-09)
+ * ═══════════════════════════════════════════════════════════════ */
+
+:root {
+  /* ─── TIER 1 · Primitive Color Tokens ─────────────────────── */
+  --color-cream: #f3eee2;
+  --color-cream-soft: #e9e3d3;
+  --color-cream-strong: #faf7ee;
+  --color-navy: #09223f;
+  --color-navy-soft: #1f3a5c;
+  --color-gray: #3f4346;
+  --color-gray-muted: #5f666d;
+  --color-khaki: #5d6c58;
+  --color-khaki-light: #a9b5a2;
+  --color-blue: #2b6cb8;
+  --color-blue-strong: #245c9e;
+  --color-blue-light: #9cc0e6;
+  --color-yellow: #ecc95f;
+  --color-danger: #a63d33;
+
+  --border: rgba(9, 34, 63, 0.12);
+  --border-strong: rgba(9, 34, 63, 0.24);
+  --border-on-dark: rgba(243, 238, 226, 0.24);
+
+  /* ─── TIER 2 · Semantic Color Tokens ──────────────────────── */
+  --bg-canvas: var(--color-cream);
+  --bg-surface: var(--color-cream-strong);
+  --bg-subtle: var(--color-cream-soft);
+  --bg-inverse: var(--color-navy);
+  --bg-board: var(--color-khaki);
+
+  --text-primary: var(--color-navy);
+  --text-secondary: var(--color-gray);
+  --text-muted: var(--color-gray-muted);
+  --text-link: var(--color-blue-strong);
+  --text-meta: var(--color-gray-muted);
+  --text-on-dark: var(--color-cream);
+  --text-on-dark-muted: var(--color-khaki-light);
+
+  --accent-brand: var(--color-blue);
+  --accent-on-dark: var(--color-yellow);
+  --accent-alt: var(--color-khaki);
+  --highlight: var(--color-yellow);
+
+  --state-info: var(--color-blue-strong);
+  --state-success: var(--color-khaki);
+  --state-warning: var(--color-yellow);
+  --state-danger: var(--color-danger);
+
+  /* ─── Typography ─── */
+  --font-editorial-ko: "Nanum Myeongjo", "Noto Serif KR", "Times New Roman", serif;
+  --font-heading: "Noto Serif KR", "Source Serif 4", Georgia, serif;
+  --font-body: "Noto Serif KR", "Source Serif 4", Georgia, serif;
+  --font-sans: "Pretendard Variable", "Pretendard", -apple-system, "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", Menlo, Consolas, monospace;
+}
+</style>
+<style>
+  body { margin:0; background:#09223f; }
+  .slide {
+    width: 1920px; height: 1080px; margin: 40px auto;
+    background: var(--bg-canvas); color: var(--text-primary);
+    position: relative; padding: 160px 240px;
+    box-shadow: 0 40px 100px -40px rgba(9,34,63,0.6);
+    overflow: hidden;
+  }
+  .slide::before, .slide::after {
+    content:''; position:absolute; left:0; right:0; height:1px; background: var(--border);
+  }
+  .slide::before { top: 100px; }
+  .slide::after  { bottom: 100px; }
+  .corner {
+    position: absolute; font-family: var(--font-sans); font-size: 16px;
+    font-weight: 600; letter-spacing: 0.3em; text-transform: uppercase;
+    color: var(--text-meta);
+  }
+  .c-tl { top: 56px; left: 64px; }
+  .c-tr { top: 56px; right: 64px; }
+  .c-bl { bottom: 56px; left: 64px; }
+  .c-br { bottom: 56px; right: 64px; }
+  .kicker {
+    font-family: var(--font-sans); font-size: 18px; font-weight: 600;
+    letter-spacing: 0.32em; text-transform: uppercase;
+    color: var(--text-meta); margin-bottom: 32px;
+  }
+  .kicker .hairline {
+    display:inline-block; width: 36px; height: 1px;
+    background: var(--accent-brand); vertical-align: middle; margin-right: 16px;
+  }
+  .display { font-family:'Nanum Myeongjo',serif; font-weight:800; font-size:128px; line-height:1.1; letter-spacing:-0.02em; margin:0; }
+  .display .alt { color: var(--accent-brand); }
+  .accent { font-family:'Nanum Myeongjo',serif; font-weight:700; font-size:64px; line-height:1.2; margin:0; }
+  .body { font-family:'Noto Serif KR',serif; font-weight:400; font-size:32px; line-height:1.6; color: var(--text-secondary); margin-top: 40px; max-width: 1200px; }
+  .meta-line { position:absolute; bottom: 140px; left: 240px; right: 240px; display:flex; justify-content:space-between; font-family:var(--font-sans); font-size:16px; letter-spacing:0.16em; text-transform:uppercase; color: var(--text-meta); }
+</style>
+
+<style>
+  .slide { box-sizing:border-box; width:min(1920px, calc(100vw - 32px)); height:auto; aspect-ratio:16/9; padding:clamp(50px, 5.84vw, 112px) clamp(42px, 7.56vw, 145px); margin:16px auto; }
+  .display { font-size: 104px; }
+  .accent { font-size: 48px; line-height:1.22; }
+  .body { font-size: 26px; max-width: 1500px; margin-top:26px; }
+  .kicker { margin-bottom:22px; }
+  .grid { display:grid; gap:22px; margin-top:30px; }
+  .cols-2 { grid-template-columns:1fr 1fr; }
+  .cols-3 { grid-template-columns:repeat(3,1fr); }
+  .card { background:var(--bg-surface); border:1px solid var(--border); padding:22px 26px; }
+  .card h3 { font:600 30px/1.3 var(--font-heading); margin:0 0 12px; }
+  .card p,.card li { font:400 23px/1.48 var(--font-body); color:var(--text-secondary); }
+  .card p { margin:8px 0; }
+  .label { font:600 15px/1.4 var(--font-sans); letter-spacing:.16em; color:var(--text-meta); text-transform:uppercase; }
+  .point { color:var(--accent-brand); }
+  .bar { margin-top:24px; padding:17px 23px; background:var(--bg-inverse); color:var(--text-on-dark); font:400 24px/1.45 var(--font-body); }
+  .small { font:500 17px/1.4 var(--font-sans); color:var(--text-meta); margin-top:14px; }
+  .list { list-style:none; padding:0; margin:8px 0 0; }
+  .list li { padding:8px 0; border-bottom:1px solid var(--border); }
+  .timeline { display:grid; grid-template-columns:repeat(4,1fr); gap:14px; margin-top:30px; }
+  .step { border-top:3px solid var(--accent-brand); padding:16px 14px 0 0; }
+  .step b { font:700 20px/1.35 var(--font-sans); color:var(--text-primary); letter-spacing:.06em; }
+  .step p { font:400 21px/1.4 var(--font-body); color:var(--text-secondary); }
+  .cover-sub { max-width:1350px; }
+  .cover-meta { margin-top:46px; font:500 22px/1.5 var(--font-sans); letter-spacing:.06em; color:var(--text-meta); }
+  .metric { font:700 26px/1.35 var(--font-heading); color:var(--text-primary); }
+  .meta-line { left:145px; right:145px; bottom:110px; }
+  @media (max-width: 1500px) {
+    .display { font-size:clamp(54px, 5.42vw, 81px); }
+    .accent { font-size:clamp(27px, 2.5vw, 38px); }
+    .body { font-size:clamp(18px, 1.36vw, 21px); }
+    .card h3 { font-size:clamp(20px, 1.56vw, 24px); }
+    .card p,.card li { font-size:clamp(16px, 1.2vw, 18px); }
+    .bar { font-size:clamp(17px, 1.25vw, 19px); }
+    .step p { font-size:clamp(15px, 1.1vw, 17px); }
+    .cover-meta { font-size:clamp(16px, 1.15vw, 18px); }
+    .meta-line { left:7.56%; right:7.56%; bottom:5.7%; }
+  }
+  @media print { body { background:white; } .slide { margin:0; box-shadow:none; page-break-after:always; } }
+</style>
+</head>
+<body>
+
+<section class="slide">
+ <span class="corner c-tl">DANTE LABS · 2026</span><span class="corner c-tr">PROPOSAL · 01</span>
+ <span class="corner c-bl">AI AGENT PRACTICE</span><span class="corner c-br">GILJABI</span>
+ <div class="kicker"><span class="hairline"></span>기획 제안 · AI 학습·실행 도우미</div>
+ <h1 class="display">나만의<br><span class="alt">길잡이</span></h1>
+ <p class="body cover-sub">해보고 싶은 일을 2주 계획으로 바꾸고, 실제 과제 결과로 다음 계획을 고쳐 나가는 학습·실행 도우미.</p>
+ <div class="cover-meta">KMU AI에이전트실무 2026 · 2분반 · 최시울</div>
+ <div class="meta-line"><span>— DANTE LABS</span><span>기획안 · 01 / 07</span></div>
+</section>
+
+<section class="slide">
+ <span class="corner c-tl">문제와 사용자</span><span class="corner c-tr">CONTEXT · 02</span><span class="corner c-bl">GILJABI</span><span class="corner c-br">02 / 07</span>
+ <div class="kicker"><span class="hairline"></span>문제 정의</div>
+ <h2 class="accent">계획은 쉽게 세우지만, 2주를 이어 가기는 어렵습니다.</h2>
+ <div class="grid cols-2">
+  <div class="card"><div class="label">대상 사용자</div><h3>혼자 배우다 자주 멈추는 사람</h3><p>PyTorch, 영어, 운동처럼 해보고 싶은 일은 있지만 시간이 들쭉날쭉하고, 예전에 한 번 그만둔 경험이 있는 사용자.</p></div>
+  <div class="card"><div class="label">사용 상황</div><h3>챗봇에 계획을 물어봤을 때</h3><p>매번 내 상황을 다시 설명해야 하고, “다 했어요”라고 하면 “잘하셨어요”로 끝납니다. 계획을 쓴 AI가 자기 계획을 스스로 검토합니다.</p></div>
+ </div>
+ <div class="bar">해결할 문제: 내 실제 기록과 과제 결과를 근거로 계획을 고치고, 과제를 했는지는 AI의 말이 아니라 사실로 확인합니다.</div>
+ <div class="meta-line"><span>기획 배경</span><span>02 / 07</span></div>
+</section>
+
+<section class="slide">
+ <span class="corner c-tl">핵심 기능</span><span class="corner c-tr">SCOPE · 03</span><span class="corner c-bl">GILJABI</span><span class="corner c-br">03 / 07</span>
+ <div class="kicker"><span class="hairline"></span>최소 기능 범위</div>
+ <h2 class="accent">근거 있는 계획, 독립 검토, 사실 기반 채점에 집중합니다.</h2>
+ <div class="grid cols-3">
+  <div class="card"><div class="label">01 · 서비스 본체</div><h3>2주 계획과 이번 주 과제</h3><p>목표와 처음 질문 5개로 시작합니다. 내 기록 요약과 웹 조사를 바탕으로 2주 계획을 만들고, 이번 주 과제를 냅니다.</p></div>
+  <div class="card"><div class="label">02 · 대표 기능</div><h3>서로 다른 근거의 빨간펜</h3><p>현실 검토자는 내 기록만, 경험 검토자는 조사 보고서만 보고 계획 v1에 최대 3개씩 빨간펜을 긋습니다. 이를 반영한 것이 v2입니다.</p></div>
+  <div class="card"><div class="label">03 · 에이전트다움</div><h3>결과로 다음 계획 조정</h3><p>코드 과제는 pytest를 실제로 돌려 판정합니다. 못 한 과제와 실패한 테스트를 코드가 세고, 그 사실로 다음 주 과제와 다음 2주 계획을 다시 짭니다.</p></div>
+ </div>
+ <div class="bar"><b>현재 범위</b> · 내 컴퓨터에서 도는 1인용 Streamlit 앱. 2주 사이클을 반복하며 걸어온 길(● 달성 · ◐ 절반 · ✕ 중단)을 남깁니다.</div>
+ <p class="small">※ AI 엔진은 비용 없는 mock과 로그인된 Claude Code 중 선택합니다. Claude Code를 고르면 입력한 기록이 Anthropic으로 전송됩니다.</p>
+ <div class="meta-line"><span>범위 제안</span><span>03 / 07</span></div>
+</section>
+
+<section class="slide">
+ <span class="corner c-tl">에이전트와 사람</span><span class="corner c-tr">RESPONSIBILITY · 04</span><span class="corner c-bl">GILJABI</span><span class="corner c-br">04 / 07</span>
+ <div class="kicker"><span class="hairline"></span>에이전트 구조와 역할 분담</div>
+ <h2 class="accent">AI가 조사하고 계획하고 검토하며, 사람은 승인과 확정을 합니다.</h2>
+ <div class="grid cols-2">
+  <div class="card"><div class="label">에이전트에게 맡길 일</div><h3>정보가 분리된 에이전트 6명</h3><ul class="list"><li>발자국 읽는 이 · 내 기록 요약과 익명 질문 초안</li><li>앞서 다녀온 이 · 승인된 질문만으로 웹 조사</li><li>길잡이 · 계획 v1 작성, 빨간펜 반영해 v2 작성</li><li>현실·경험 검토자 · 빨간펜 / 과제 출제자 · 과제와 테스트</li></ul></div>
+  <div class="card"><div class="label">사용자가 판단하고 확인할 일</div><h3>질문 승인 · 계획 확정 · 결과 제출</h3><ul class="list"><li>목표와 처음 질문 5개 답하기 (건너뛰기 가능)</li><li>웹에 보낼 익명 질문 체크·수정·삭제 후 승인</li><li>계획 v2를 “이대로 시작” 또는 직접 고쳐 확정</li><li>과제 결과 제출과 매일 컨디션 체크</li></ul></div>
+ </div>
+ <div class="bar">원칙: 내 기록을 보는 AI는 웹에 못 나가고, 웹에 나가는 AI는 내 기록을 못 봅니다. 프롬프트가 아니라 폴더 복사와 도구 제한으로 강제합니다.</div>
+ <div class="meta-line"><span>Human-in-the-loop</span><span>04 / 07</span></div>
+</section>
+
+<section class="slide">
+ <span class="corner c-tl">운영 모델</span><span class="corner c-tr">BUSINESS · 05</span><span class="corner c-bl">GILJABI</span><span class="corner c-br">05 / 07</span>
+ <div class="kicker"><span class="hairline"></span>어떻게 운영할 것인가</div>
+ <h2 class="accent">지금은 로컬 무료 시연, 실제 엔진은 선택해서 씁니다.</h2>
+ <div class="grid cols-3">
+  <div class="card"><div class="label">현재</div><h3>무료 프로토타입</h3><p class="metric">mock 모드 · 비용 0원</p><p>미리 정한 예시 응답으로 화면과 전체 흐름을 검증합니다. 결제 기능과 확정된 수익모델은 없습니다.</p></div>
+  <div class="card"><div class="label">선택 실행</div><h3>Claude Code 엔진</h3><p class="metric">로그인 필요 · 본인 사용량</p><p>설치하고 로그인한 Claude Code CLI를 사용합니다. 사용량은 사용자 본인의 Claude 계정에서 소모됩니다.</p></div>
+  <div class="card"><div class="label">데이터</div><h3>내 컴퓨터에 저장</h3><p class="metric">로컬 data/ 폴더</p><p>기록, 과제 결과, 걸어온 길이 로컬 JSON 파일로 남습니다. 서버나 계정 없이 동작합니다.</p></div>
+ </div>
+ <div class="bar">비용 관리: mock 모드로 흐름을 반복 검증하고, 실제 엔진은 계획 품질을 확인할 때만 선택적으로 사용합니다.</div>
+ <p class="small">※ 유료화나 서비스 공개는 아직 확정하지 않았습니다. 실제 사용 결과를 확인한 뒤 판단할 계획입니다.</p>
+ <div class="meta-line"><span>운영 모델</span><span>05 / 07</span></div>
+</section>
+
+<section class="slide">
+ <span class="corner c-tl">검증 계획</span><span class="corner c-tr">EVIDENCE · 06</span><span class="corner c-bl">GILJABI</span><span class="corner c-br">06 / 07</span>
+ <div class="kicker"><span class="hairline"></span>무엇으로 동작을 증명할까</div>
+ <h2 class="accent">한 사이클의 흐름과 자동 테스트로 원칙을 검증합니다.</h2>
+ <div class="timeline">
+  <div class="step"><b>01 · 발자국</b><p>처음 질문 답 → 기록 요약 → 익명 질문 승인</p></div>
+  <div class="step"><b>02 · 조사와 계획</b><p>웹 조사 → 계획 v1</p></div>
+  <div class="step"><b>03 · 빨간펜</b><p>두 검토자 지적 → v2 → 사람이 확정</p></div>
+  <div class="step"><b>04 · 과제와 결산</b><p>pytest 채점 → 주간 조정 → 걸어온 길</p></div>
+ </div>
+ <div class="grid cols-3">
+  <div class="card"><div class="label">근거 01</div><h3>정보 분리</h3><p>에이전트별로 받은 파일·도구·웹 여부를 기록. 조사자는 빈 파일 목록과 웹 도구만 받음.</p></div>
+  <div class="card"><div class="label">근거 02</div><h3>근거 번호 검증</h3><p>실제로 열지 않은 URL, 없는 근거 번호, 4번째 빨간펜을 코드가 제거.</p></div>
+  <div class="card"><div class="label">근거 03</div><h3>실행 결과</h3><p>자동 테스트 47개 통과. mock 엔진으로 첫 사이클부터 다음 2주 시작까지 확인.</p></div>
+ </div>
+ <p class="small">※ 자동 테스트는 mock 엔진으로 실행했습니다. 실제 Claude Code로 처음부터 끝까지 돌린 여정은 아직 확인하지 않았습니다.</p>
+ <div class="meta-line"><span>평가 방법</span><span>06 / 07</span></div>
+</section>
+
+<section class="slide">
+ <span class="corner c-tl">위험과 확장</span><span class="corner c-tr">PLAN · 07</span><span class="corner c-bl">GILJABI</span><span class="corner c-br">07 / 07</span>
+ <div class="kicker"><span class="hairline"></span>실행 조건과 한계</div>
+ <h2 class="accent">실제 엔진 검증과 실행 격리가 다음 과제입니다.</h2>
+ <div class="grid cols-2">
+  <div class="card"><div class="label">주요 위험과 대응</div><h3>속도 · 코드 실행 · 개인정보</h3><p>에이전트 응답 지연 → 별도 프로세스로 실행하고 진행 상태를 파일에 기록, 앱을 다시 열어도 이어 보기</p><p>AI가 만든 테스트 실행 → 최소 환경변수·60초 제한 · 개인정보 → 웹에는 사람이 승인한 익명 질문만</p></div>
+  <div class="card"><div class="label">확장 계획</div><h3>효과를 직접 확인하는 길잡이</h3><p>실제 Claude Code로 전체 여정을 돌려 도구 제한과 URL 검증이 실제 출력에서도 동작하는지 확인합니다.</p><p>비교 모드로 단일 에이전트 계획과 나란히 놓고, 검토자 분리가 실제로 다른 문제를 잡는지 검증합니다.</p></div>
+ </div>
+ <div class="timeline">
+  <div class="step"><b>01 · 현재 검증</b><p>mock 전체 흐름·정보 분리·채점 자동 테스트</p></div>
+  <div class="step"><b>02 · 실제 엔진</b><p>Claude Code로 2주 사이클 실행</p></div>
+  <div class="step"><b>03 · 가설 검증</b><p>비교 모드로 독립 검토 효과 확인</p></div>
+  <div class="step"><b>04 · 안전</b><p>운영체제 수준의 코드 실행 격리</p></div>
+ </div>
+ <div class="meta-line"><span>기획 제안 · 최시울</span><span>감사합니다 · 07 / 07</span></div>
+</section>
+
+<script>(function(){
+function slides(){return [].slice.call(document.querySelectorAll(".slide"))}
+function go(dir){var s=slides(),t=null,i;
+if(dir>0){for(i=0;i<s.length;i++){if(s[i].getBoundingClientRect().top>8){t=s[i];break}}}
+else{for(i=s.length-1;i>=0;i--){if(s[i].getBoundingClientRect().top<-8){t=s[i];break}}}
+if(t)t.scrollIntoView({behavior:"smooth",block:"start"})}
+var NEXT=["ArrowRight","ArrowDown","PageDown"],PREV=["ArrowLeft","ArrowUp","PageUp"];
+addEventListener("keydown",function(e){if(e.defaultPrevented||e.altKey||e.ctrlKey||e.metaKey)return;
+var k=e.key;if(NEXT.indexOf(k)>=0||(k===" "&&!e.shiftKey)){e.preventDefault();go(1)}
+else if(PREV.indexOf(k)>=0||(k===" "&&e.shiftKey)){e.preventDefault();go(-1)}});
+})();</script>
+</body></html>
