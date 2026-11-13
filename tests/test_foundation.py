@@ -3,6 +3,7 @@ import os
 import subprocess
 from dataclasses import fields
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 
@@ -52,20 +53,27 @@ def test_claude_arguments_and_fallback(tmp_path, monkeypatch, claude_exe):
     monkeypatch.setattr(engine.subprocess, "run", fake_run)
     agent = engine.ClaudeCodeAgent()
     system = 'line1\nline2 " & echo INJECTED %PATH%'
-    schema = {"type": "object", "properties": {"x": {"description": '100% "yes"'}}}
-    result = agent.json(system, "user", schema, {"answer": "fallback"},
+    schema = {"type": "object", "properties": {"x": {"description": '100% "yes"\n& echo X'}}}
+    user = 'user "q" & echo INJECTED2'
+    result = agent.json(system, user, schema, {"answer": "fallback"},
                         tmp_path, tools=["Read", "Write"])
     args, kwargs = calls[-1]
     assert args[0] == str(claude_exe.resolve())
     assert not args[0].lower().endswith((".cmd", ".bat"))
-    assert all(system not in item and "INJECTED" not in item and "100%" not in item for item in args)
-    assert system in kwargs["input"] and json.dumps(schema, ensure_ascii=False) in kwargs["input"]
-    assert "--json-schema" not in args and "--system-prompt" not in args
+    assert all(system not in item and "line1" not in item and "INJECTED2" not in item for item in args)
+    assert system in kwargs["input"] and user in kwargs["input"]
+    assert json.dumps(schema, ensure_ascii=False) not in kwargs["input"]
+    assert args[args.index("--json-schema") + 1] == json.dumps(schema, ensure_ascii=False)
+    assert "--system-prompt" not in args
     assert result.output == {"answer": "ok"}
     assert "--restricted" in args
     assert args[args.index("--tools") + 1] == "Read,Write"
     assert args[args.index("--allowedTools") + 1] == "Read,Write"
     assert kwargs["cwd"] == tmp_path
+    if os.name == "nt":
+        assert kwargs["creationflags"] == subprocess.CREATE_NO_WINDOW
+    else:
+        assert "creationflags" not in kwargs
     agent.json("system", "user", {}, {}, tmp_path, tools=["WebSearch"], restricted=False)
     assert "--restricted" not in calls[-1][0]
     assert calls[-1][0][calls[-1][0].index("--tools") + 1] == "WebSearch"
@@ -119,7 +127,8 @@ def test_web_error_and_timeout_fall_back(tmp_path, monkeypatch, claude_exe):
     agent = engine.ClaudeCodeAgent()
     monkeypatch.setattr(engine.subprocess, "run", lambda args, **kw: subprocess.CompletedProcess(
         args, 0, json.dumps({"type": "result", "result": '{"answer": "from stdin schema"}'}), ""))
-    assert agent.json("", "", {}, {}, tmp_path, web=True).output == {"answer": "from stdin schema"}
+    missing = agent.json("", "", {}, {"fallback": True}, tmp_path, web=True)
+    assert missing.output == {"fallback": True} and missing.error
     monkeypatch.setattr(engine.subprocess, "run", lambda args, **kw: subprocess.CompletedProcess(
         args, 0, json.dumps({"type": "result", "is_error": True, "result": "blocked"}), ""))
     result = agent.json("", "", {}, {"fallback": True}, tmp_path, web=True)
@@ -200,14 +209,36 @@ def test_leading_dash_journey_is_rejected():
         store.journey_dir("-unsafe")
 
 
+def test_status_and_store_retry_permission_error(tmp_path, monkeypatch):
+    monkeypatch.setenv("GILJABI_DATA", str(tmp_path))
+    original = Path.replace
+    attempts = {}
+
+    def temporarily_locked(source, target):
+        key = str(target)
+        attempts[key] = attempts.get(key, 0) + 1
+        if attempts[key] <= 2:
+            raise PermissionError("Windows reader holds target")
+        return original(source, target)
+
+    monkeypatch.setattr(Path, "replace", temporarily_locked)
+    monkeypatch.setattr(store.time, "sleep", lambda _: None)
+    store.save_json("study", "record.json", {"answer": 1})
+    jobs._write_status("study", {"state": "done"})
+    assert store.load_json("study", "record.json") == {"answer": 1}
+    assert jobs.read_status("study") == {"state": "done"}
+    assert attempts[str(store.journey_dir("study") / "record.json")] == 3
+    assert attempts[str(store.journey_dir("study") / "status.json")] == 3
+
+
 @pytest.mark.parametrize("contract,value", [
     (schemas.Journey, schemas.Journey("PyTorch", {"weekday": "30 min"})),
     (schemas.ConditionCheck, schemas.ConditionCheck("2026-11-12", "🙂", "okay")),
     (schemas.FootprintReport, schemas.FootprintReport([schemas.FootprintItem(1, "morning", ["2026-11-12"])], ["learn basics"], ["real name"])),
     (schemas.ResearchReport, schemas.ResearchReport([schemas.ResearchItem(1, "official", "https://example.org", "공식", "2026", "excerpt")], ["not found"], 1)),
-    (schemas.Plan, schemas.Plan(2, "MNIST", [schemas.PlanWeek(1, [schemas.PlanItem("p1", "tensors", ["F1", "R2"], [1])])])),
-    (schemas.RedPen, schemas.RedPen(1, "현실 검토자", "p1", "too much", ["F1"])),
-    (schemas.RedPenReport, schemas.RedPenReport([schemas.RedPen(1, "경험 검토자", "p1", "try Colab", ["R2"])])),
+    (schemas.Plan, schemas.Plan(2, "MNIST", [schemas.PlanWeek(1, [schemas.PlanItem("p1", "tensors", ["F1", "R2"], ["P1", "E1"])])])),
+    (schemas.RedPen, schemas.RedPen("P1", "현실 검토자", "p1", "too much", ["F1"])),
+    (schemas.RedPenReport, schemas.RedPenReport([schemas.RedPen("E1", "경험 검토자", "p1", "try Colab", ["R2"])])),
     (schemas.Task, schemas.Task("t1", 1, "Monday", "run tensor", "test", "pytest", "practice.py", "test_practice.py")),
     (schemas.TaskSheet, schemas.TaskSheet(1, [schemas.Task("t1", 1, "Monday", "run tensor", "test", "pytest")])),
     (schemas.TaskResult, schemas.TaskResult("t1", True, 3, "2026-11-12", "3 passed")),
@@ -240,5 +271,18 @@ def test_literal_integer_schema_and_source_refs():
     with pytest.raises(ValueError):
         schemas.PlanItem("p1", "lesson", ["3"])
     with pytest.raises(ValueError):
-        schemas.RedPenReport([schemas.RedPen(i, "현실 검토자", "p1", "issue", ["F1"])
+        schemas.RedPenReport([schemas.RedPen(f"P{i + 1}", "현실 검토자", "p1", "issue", ["F1"])
                               for i in range(4)])
+
+
+def test_red_pen_ids_are_unique_across_reviewers():
+    practical = schemas.RedPen("P1", "현실 검토자", "p1", "too much", ["F1"])
+    experienced = schemas.RedPen("E1", "경험 검토자", "p1", "use Colab", ["R1"])
+    assert practical.id != experienced.id
+    plan_item = schemas.PlanItem("p1", "practice", ["F1", "R1"], [practical.id, experienced.id])
+    assert plan_item.applied_red_pens == ["P1", "E1"]
+    assert schemas.PlanItem.from_dict(plan_item.to_dict()) == plan_item
+    with pytest.raises(ValueError):
+        schemas.RedPen("E1", "현실 검토자", "p1", "wrong prefix", ["F1"])
+    with pytest.raises(ValueError):
+        schemas.RedPenReport([practical, practical])

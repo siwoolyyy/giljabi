@@ -13,7 +13,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
 
-from .store import journey_dir
+from .store import journey_dir, replace_with_retry
 
 Stage = Callable[[str, Callable[[str], None]], None]
 STAGES: dict[str, Stage] = {}
@@ -60,7 +60,7 @@ def _write_status(journey: str, status: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     temp = path.with_name(f"status.{os.getpid()}.tmp")
     temp.write_text(json.dumps(status, ensure_ascii=False, indent=2), encoding="utf-8")
-    temp.replace(path)
+    replace_with_retry(temp, path)
 
 
 def _lock_path(journey: str) -> Path:

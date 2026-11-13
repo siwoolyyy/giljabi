@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 from dataclasses import dataclass, field
@@ -27,17 +28,7 @@ def _message_blocks(event: dict[str, Any]) -> list[dict[str, Any]]:
 
 def _structured_output(event: dict[str, Any]) -> dict[str, Any] | None:
     value = event.get("structured_output")
-    if isinstance(value, dict):
-        return value
-    # Claude's JSON mode without --json-schema carries the answer in result.
-    raw = event.get("result")
-    if isinstance(raw, str):
-        try:
-            value = json.loads(raw)
-        except json.JSONDecodeError:
-            return None
-        return value if isinstance(value, dict) else None
-    return None
+    return value if isinstance(value, dict) else None
 
 
 def parse_stream_json(stdout: str) -> tuple[dict[str, Any], list[str], list[str]]:
@@ -132,7 +123,8 @@ class ClaudeCodeAgent:
         args = [str(self.exe), "-p", "--output-format", "stream-json" if web else "json"]
         if web:
             args.append("--verbose")
-        args += ["--tools", ",".join(allowed),
+        args += ["--json-schema", json.dumps(schema, ensure_ascii=False),
+                 "--tools", ",".join(allowed),
                  "--allowedTools", ",".join(allowed),
                  "--permission-mode", "acceptEdits", "--strict-mcp-config",
                  "--disable-slash-commands", "--no-session-persistence", "--effort", self.effort]
@@ -140,14 +132,14 @@ class ClaudeCodeAgent:
             args.append("--restricted")
         if self.model:
             args += ["--model", self.model]
-        # Both prompts and the variable schema travel on stdin, never in argv.
-        prompt = (f"[Instructions]\n{system}\n\n[Request]\n{user}\n\n"
-                  f"Return one JSON object matching this schema exactly:\n"
-                  f"{json.dumps(schema, ensure_ascii=False)}")
+        # The native executable preserves argv boundaries; prompts remain on stdin.
+        prompt = f"[Instructions]\n{system}\n\n[Request]\n{user}"
         self.last_argv = args.copy()
         try:
+            creation = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
             proc = subprocess.run(args, input=prompt, cwd=workspace, capture_output=True,
-                                  text=True, encoding="utf-8", errors="replace", timeout=AGENT_TIMEOUT_SEC)
+                                  text=True, encoding="utf-8", errors="replace", timeout=AGENT_TIMEOUT_SEC,
+                                  **creation)
             if proc.returncode:
                 raise RuntimeError(f"종료 코드 {proc.returncode}: {(proc.stderr or proc.stdout).strip()[-300:]}")
             if web:

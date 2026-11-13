@@ -6,6 +6,7 @@ import re
 from typing import Any, Literal, Union, get_args, get_origin, get_type_hints
 
 _EVIDENCE_REF = re.compile(r"^[FR][1-9][0-9]*$")
+_RED_PEN_ID = re.compile(r"^[PE][1-9][0-9]*$")
 
 
 def _check_evidence_refs(refs: list[str]) -> None:
@@ -76,6 +77,12 @@ def json_schema(contract: type) -> dict[str, Any]:
     properties = {f.name: _schema(hints[f.name]) for f in fields(contract)}
     if "evidence_refs" in properties:
         properties["evidence_refs"]["items"]["pattern"] = r"^[FR][1-9][0-9]*$"
+    if contract.__name__ == "PlanItem":
+        for option in properties["applied_red_pens"]["anyOf"]:
+            if option.get("type") == "array":
+                option["items"]["pattern"] = r"^[PE][1-9][0-9]*$"
+    if contract.__name__ == "RedPen":
+        properties["id"]["pattern"] = r"^[PE][1-9][0-9]*$"
     if contract.__name__ == "RedPenReport":
         properties["items"]["maxItems"] = 3
     result = {"type": "object", "properties": properties,
@@ -135,10 +142,15 @@ class PlanItem(Contract):
     id: str
     content: str
     evidence_refs: list[str]
-    applied_red_pens: list[int] | None = None
+    applied_red_pens: list[str] | None = None
 
     def __post_init__(self):
         _check_evidence_refs(self.evidence_refs)
+        if self.applied_red_pens is not None and any(
+            not isinstance(ref, str) or not _RED_PEN_ID.fullmatch(ref)
+            for ref in self.applied_red_pens
+        ):
+            raise ValueError("Applied red pens must be P1, E2, etc.")
 
 
 @dataclass
@@ -156,7 +168,7 @@ class Plan(Contract):
 
 @dataclass
 class RedPen(Contract):
-    number: int
+    id: str
     reviewer: Literal["현실 검토자", "경험 검토자"]
     target_item_id: str
     criticism: str
@@ -164,6 +176,9 @@ class RedPen(Contract):
 
     def __post_init__(self):
         _check_evidence_refs(self.evidence_refs)
+        prefix = {"현실 검토자": "P", "경험 검토자": "E"}.get(self.reviewer)
+        if prefix is None or not self.id.startswith(prefix) or not _RED_PEN_ID.fullmatch(self.id):
+            raise ValueError("Red pen ID must match reviewer: P1 or E1")
 
 
 @dataclass
@@ -173,6 +188,8 @@ class RedPenReport(Contract):
     def __post_init__(self):
         if len(self.items) > 3:
             raise ValueError("At most three red pens are allowed")
+        if len({item.id for item in self.items}) != len(self.items):
+            raise ValueError("Red pen IDs must be unique")
 
 
 @dataclass

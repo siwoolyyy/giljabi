@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import time
 from pathlib import Path
 from typing import Any, TypeVar
 
@@ -31,13 +32,25 @@ def _file(journey: str, name: str, suffix: str) -> Path:
     return journey_dir(journey) / path
 
 
+def replace_with_retry(source: Path, target: Path, attempts: int = 5) -> None:
+    """Windows readers can briefly prevent replacing an open status/JSON file."""
+    for attempt in range(attempts):
+        try:
+            source.replace(target)
+            return
+        except PermissionError:
+            if attempt == attempts - 1:
+                raise
+            time.sleep(0.02 * (attempt + 1))
+
+
 def save_json(journey: str, name: str, value: Contract | dict[str, Any] | list[Any]) -> Path:
     target = _file(journey, name, ".json")
     target.parent.mkdir(parents=True, exist_ok=True)
     payload = value.to_dict() if isinstance(value, Contract) else value
     temporary = target.with_suffix(".json.tmp")
     temporary.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
-    temporary.replace(target)
+    replace_with_retry(temporary, target)
     return target
 
 
