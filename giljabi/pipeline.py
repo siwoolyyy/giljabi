@@ -9,7 +9,7 @@ from typing import Any, Callable
 
 from . import mock_data, prompts
 from .conditions import NEGATIVE_MOODS, WEEKDAYS_KO
-from .engine import make_llm
+from .engine import CodexAgent, agent_engine, make_llm
 from .isolation import prepare_run
 from .jobs import register_stage
 from .schemas import (FootprintReport, Plan, PlanItem, RedPenReport, ResearchReport,
@@ -52,16 +52,18 @@ def _file_meaning(name: str) -> str:
     return "이 단계에 필요한 기록"
 
 
-def _engine(journey: str) -> str:
+def _engine(journey: str, agent: str) -> str:
     path = journey_dir(journey) / "settings.json"
-    return json.loads(path.read_text(encoding="utf-8")).get("engine", "mock") if path.exists() else "mock"
+    settings = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    return agent_engine(settings, agent)
 
 
 def _invoke(journey: str, agent: str, files: list[str], schema: dict, fallback: dict,
             *, web: bool = False, user: str = "", private_fields: tuple[str, ...] = ()) -> tuple[dict, list[str]]:
-    mode = _engine(journey)
-    tools = WEB_WRITE if web else READ_WRITE
-    workspace = prepare_run(journey, agent, files, tools, web, mode, restricted=True)
+    mode = _engine(journey, agent)
+    tools = CodexAgent.tools if mode == "codex" else WEB_WRITE if web else READ_WRITE
+    # Codex's sandbox can read outside the workspace, so the manifest must not claim restriction.
+    workspace = prepare_run(journey, agent, files, tools, web, mode, restricted=mode != "codex")
     if web and files:
         raise ValueError("Web researcher must receive no files")
     instruction = prompts.COMMON + "\n" + prompts.PROMPTS[agent]

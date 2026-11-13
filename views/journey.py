@@ -6,7 +6,7 @@ from datetime import date
 import streamlit as st
 
 from giljabi import pipeline
-from giljabi.engine import ENGINES
+from giljabi.engine import AGENT_ENGINES, CODEX_ROLE_LABELS, DEFAULT_LINEUP, ENGINES
 from giljabi.grading import grade_and_record
 from giljabi.schemas import Plan, RedPenReport, TaskSheet
 from giljabi.store import journey_dir, load_json, save_json
@@ -33,7 +33,7 @@ def _launch(journey: str, name: str, *, background: bool = False) -> None:
 
 
 def _privacy() -> None:
-    st.info("개인정보: Claude Code 엔진을 쓰면 입력한 기록이 Anthropic으로 전송됩니다. 웹 검색에는 내가 승인한 익명 질문만 보냅니다. 과제를 만들 때 AI가 쓴 테스트와 참고 정답을 검증하려고 내 컴퓨터에서 즉시 실행합니다. 코드 과제 채점 때도 AI가 만든 pytest 테스트를 실행합니다. 연습파일과 테스트 파일은 열어볼 수 있지만 생성 시 검증은 먼저 실행됩니다. 최소 환경변수와 60초 제한이 적용되며 운영체제 수준 격리는 없습니다.")
+    st.info("개인정보: Claude Code 엔진을 쓰면 입력한 기록이 Anthropic으로, Codex를 맡긴 에이전트의 입력은 OpenAI로 전송됩니다. 웹 검색에는 내가 승인한 익명 질문만 보냅니다. 과제를 만들 때 AI가 쓴 테스트와 참고 정답을 검증하려고 내 컴퓨터에서 즉시 실행합니다. 코드 과제 채점 때도 AI가 만든 pytest 테스트를 실행합니다. 연습파일과 테스트 파일은 열어볼 수 있지만 생성 시 검증은 먼저 실행됩니다. 최소 환경변수와 60초 제한이 적용되며 운영체제 수준 격리는 없습니다.")
 
 
 def _difference() -> None:
@@ -50,16 +50,24 @@ def _difference() -> None:
 def _home() -> None:
     st.header("새 여정")
     st.caption("처음 질문은 모두 건너뛸 수 있습니다.")
+    engine = st.selectbox("엔진", ENGINES, index=0, help="mock은 예시 데이터로 비용 없이 작동합니다.")
+    lineup: dict[str, str] = {}
+    if engine == "claude-code+codex":
+        st.caption("에이전트별 엔진 (로그인된 Claude Code·Codex 사용). 발자국 읽는 이·앞서 다녀온 이·두 검토자는 "
+                   "읽기 격리와 웹 URL 확인이 필요해 Claude Code로 고정합니다.")
+        labels = {"claude-code": "Claude Code", "codex": "Codex"}
+        for role, label in CODEX_ROLE_LABELS.items():
+            lineup[role] = st.selectbox(label, AGENT_ENGINES, index=AGENT_ENGINES.index(DEFAULT_LINEUP[role]),
+                                        format_func=labels.get, key=f"engine_{role}")
     with st.form("new_journey"):
         goal = st.text_input("해보고 싶은 것", placeholder="예: PyTorch 기초 공부")
         answers = {question: st.text_input(question) for question in QUESTIONS}
-        engine = st.selectbox("엔진", ENGINES, index=0, help="mock은 예시 데이터로 비용 없이 작동합니다.")
         submitted = st.form_submit_button("여정 시작")
     if submitted:
         if not goal.strip():
             st.error("목표를 입력해 주세요.")
         else:
-            journey = ui.new_journey(goal, answers, engine)
+            journey = ui.new_journey(goal, answers, engine, lineup)
             st.session_state.journey = journey
             _launch(journey, "footprint")
     existing = ui.journeys()

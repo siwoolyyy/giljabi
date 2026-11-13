@@ -160,12 +160,120 @@ class ClaudeCodeAgent:
         return AgentResult(output=fallback, error=self.last_error)
 
 
-ENGINES = ("mock", "claude-code")
+def strict_schema(schema: Any) -> Any:
+    """Codex structured output needs every property required and no free-form maps.
+
+    Free-form maps (e.g. Plan.source_reports) are filled by our code, so they are dropped.
+    """
+    if isinstance(schema, list):
+        return [strict_schema(item) for item in schema]
+    if not isinstance(schema, dict):
+        return schema
+    result = {key: strict_schema(value) for key, value in schema.items()}
+    if isinstance(result.get("properties"), dict):
+        result["properties"] = {
+            name: value for name, value in result["properties"].items()
+            if not (isinstance(value, dict) and "properties" not in value
+                    and isinstance(value.get("additionalProperties"), dict))}
+        result["required"] = list(result["properties"])
+        result["additionalProperties"] = False
+    return result
 
 
-def make_llm(engine: str, model: str | None = None, effort: str = "low") -> MockLLM | ClaudeCodeAgent:
+def resolve_codex_executable() -> Path:
+    found = shutil.which("codex")
+    if found:
+        path = Path(found)
+        if path.suffix.lower() not in {".cmd", ".bat", ".ps1"} and path.is_file():
+            return path.resolve()
+    native = shutil.which("codex.exe")
+    if native and Path(native).is_file():
+        return Path(native).resolve()
+    raise RuntimeError("Codex native executable (codex.exe) not found; a .cmd/.bat shim cannot be used safely")
+
+
+class CodexAgent:
+    """Codex CLI in a read-only sandbox; reads are NOT limited to the workspace."""
+    label = "codex"
+    tools = ["Codex read-only sandbox"]
+
+    def __init__(self, model: str | None = None, effort: str = "low"):
+        self.exe = resolve_codex_executable()
+        self.model = model
+        self.effort = effort
+        self.last_error: str | None = None
+        self.last_argv: list[str] = []
+
+    def json(self, system: str, user: str, schema: dict, fallback: dict,
+             workspace: Path | None = None, *, tools: list[str] | None = None,
+             restricted: bool = True, web: bool = False) -> AgentResult:
+        if workspace is None:
+            raise ValueError("에이전트 작업 폴더가 필요합니다")
+        if web:
+            raise ValueError("Codex는 웹 조사 에이전트에 쓰지 않습니다 (실제 연 URL을 확인할 수 없음)")
+        # Schema and answer live beside the workspace so the agent folder holds only its inputs.
+        schema_file = workspace.parent / f"{workspace.name}.codex-schema.json"
+        answer_file = workspace.parent / f"{workspace.name}.codex-answer.json"
+        schema_file.write_text(json.dumps(strict_schema(schema), ensure_ascii=False), encoding="utf-8")
+        answer_file.unlink(missing_ok=True)
+        args = [str(self.exe), "exec", "--output-schema", str(schema_file), "-o", str(answer_file),
+                "-C", str(workspace), "-s", "read-only",
+                "--skip-git-repo-check", "--ephemeral", "--color", "never",
+                "-c", f'model_reasoning_effort="{self.effort}"']
+        if self.model:
+            args += ["-m", self.model]
+        args.append("-")  # the prompt comes from stdin
+        prompt = f"[Instructions]\n{system}\n\n[Request]\n{user}"
+        self.last_argv = args.copy()
+        try:
+            creation = {"creationflags": subprocess.CREATE_NO_WINDOW} if os.name == "nt" else {}
+            proc = subprocess.run(args, input=prompt, cwd=workspace, capture_output=True,
+                                  text=True, encoding="utf-8", errors="replace", timeout=AGENT_TIMEOUT_SEC,
+                                  **creation)
+            if proc.returncode:
+                raise RuntimeError(f"종료 코드 {proc.returncode}: {(proc.stderr or proc.stdout).strip()[-300:]}")
+            output = json.loads(answer_file.read_text(encoding="utf-8-sig"))
+            if not isinstance(output, dict):
+                raise ValueError("구조화된 응답이 JSON 객체가 아닙니다")
+            self.last_error = None
+            return AgentResult(output)
+        except subprocess.TimeoutExpired:
+            self.last_error = f"Codex 응답이 {AGENT_TIMEOUT_SEC}초 안에 오지 않았습니다"
+        except (OSError, RuntimeError, ValueError, json.JSONDecodeError) as exc:
+            self.last_error = f"Codex 오류: {exc}"
+        return AgentResult(output=fallback, error=self.last_error)
+
+
+ENGINES = ("mock", "claude-code", "claude-code+codex")
+AGENT_ENGINES = ("claude-code", "codex")
+# Agents whose input isolation or web URL checks matter stay on Claude Code (restricted reads).
+CODEX_ROLES = {
+    "guide": ("guide_v1", "guide_v2", "guide_next"),
+    "task_author": ("task_author",),
+    "baseline": ("baseline",),
+}
+CODEX_ROLE_LABELS = {"guide": "길잡이 (계획 v1·v2·다음 2주)", "task_author": "과제 출제자",
+                     "baseline": "단일 에이전트 (비교 모드)"}
+DEFAULT_LINEUP = {"guide": "codex", "task_author": "codex", "baseline": "claude-code"}
+
+
+def agent_engine(settings: dict, agent: str) -> str:
+    """Resolve which engine one agent uses under the journey settings."""
+    engine = settings.get("engine", "mock")
+    if engine != "claude-code+codex":
+        return engine
+    lineup = {**DEFAULT_LINEUP, **settings.get("lineup", {})}
+    for role, agents in CODEX_ROLES.items():
+        if agent in agents and lineup.get(role) in AGENT_ENGINES:
+            return lineup[role]
+    return "claude-code"
+
+
+def make_llm(engine: str, model: str | None = None, effort: str = "low") -> MockLLM | ClaudeCodeAgent | CodexAgent:
     if engine == "mock":
         return MockLLM()
     if engine == "claude-code":
         return ClaudeCodeAgent(model=model, effort=effort)
+    if engine == "codex":
+        return CodexAgent(model=model, effort=effort)
     raise ValueError(f"Unknown engine: {engine}")

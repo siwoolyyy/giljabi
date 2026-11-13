@@ -335,3 +335,29 @@ def test_weekly_separates_missing_from_failed_tests_and_week_folders(journey, mo
     pipeline._author_tasks(journey, 2, "week1_facts.json")
     assert (root / "exercises" / "week1" / "test_exercise_01.py").read_text(encoding="utf-8") == original
     assert (root / "exercises" / "week2" / "test_exercise_01.py").read_text(encoding="utf-8") == week2_test
+
+
+def test_mixed_engine_routes_agents_and_marks_codex_unrestricted(journey, monkeypatch):
+    store.save_json(journey, "settings.json", {"engine": "claude-code+codex",
+                                               "lineup": {"guide": "codex", "task_author": "codex"}})
+    used = []
+
+    class Fake:
+        def __init__(self, mode):
+            self.mode = mode
+
+        def json(self, system, user, schema, fallback, workspace, **kwargs):
+            used.append((workspace.name, self.mode))
+            return AgentResult(fallback, fetched_urls=mock_data.URLS if kwargs.get("web") else [])
+
+    monkeypatch.setattr(pipeline, "make_llm", Fake)
+    _prepare(journey)
+    engines = dict(used)
+    assert engines == {"footprint": "claude-code", "research": "claude-code", "guide_v1": "codex",
+                       "practical": "claude-code", "experience": "claude-code", "guide_v2": "codex"}
+    for path in (store.journey_dir(journey) / "runs").rglob("*.manifest.json"):
+        manifest = json.loads(path.read_text(encoding="utf-8"))
+        assert manifest["engine"] == engines[manifest["agent"]]
+        assert manifest["restricted"] is (manifest["engine"] != "codex")
+        if manifest["engine"] == "codex":
+            assert manifest["tools"] == ["Codex read-only sandbox"]

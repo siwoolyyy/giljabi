@@ -9,6 +9,7 @@ from datetime import date
 from pathlib import Path
 from uuid import uuid4
 
+from .engine import DEFAULT_LINEUP
 from .jobs import (_pid_alive, _recent_pidless_launch, _write_status,
                    read_status, run_stage, start_job)
 from .schemas import Plan
@@ -22,11 +23,15 @@ def journeys() -> list[str]:
     return sorted(p.name for p in root.iterdir() if p.is_dir() and (p / "record.json").is_file())
 
 
-def new_journey(goal: str, answers: dict[str, str], engine: str) -> str:
+def new_journey(goal: str, answers: dict[str, str], engine: str,
+                lineup: dict[str, str] | None = None) -> str:
     slug = re.sub(r"[^\w가-힣-]+", "-", goal.strip()).strip("-")[:24] or "journey"
     journey = f"{date.today().isoformat()}-{slug}-{uuid4().hex[:6]}"
     save_json(journey, "record.json", {"goal": goal.strip(), "initial_answers": answers})
-    save_json(journey, "settings.json", {"engine": engine})
+    settings: dict = {"engine": engine}
+    if engine == "claude-code+codex":
+        settings["lineup"] = {**DEFAULT_LINEUP, **(lineup or {})}
+    save_json(journey, "settings.json", settings)
     return journey
 
 
@@ -97,8 +102,10 @@ def manifest_rows(journey: str) -> list[dict]:
     rows = []
     for path in sorted(root.rglob("*.manifest.json")):
         value = json.loads(path.read_text(encoding="utf-8"))
-        rows.append({"에이전트": value["agent"], "받은 파일": ", ".join(value["files"]) or "없음",
-                     "도구": ", ".join(value["tools"]), "웹": "○" if value["web"] else "✕"})
+        rows.append({"에이전트": value["agent"], "엔진": value.get("engine", ""),
+                     "받은 파일": ", ".join(value["files"]) or "없음",
+                     "도구": ", ".join(value["tools"]), "웹": "○" if value["web"] else "✕",
+                     "읽기 제한": "작업 폴더만" if value.get("restricted", True) else "제한 없음"})
     return rows
 
 

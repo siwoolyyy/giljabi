@@ -286,3 +286,56 @@ def test_red_pen_ids_are_unique_across_reviewers():
         schemas.RedPen("E1", "현실 검토자", "p1", "wrong prefix", ["F1"])
     with pytest.raises(ValueError):
         schemas.RedPenReport([practical, practical])
+
+
+def test_codex_arguments_strict_schema_and_fallback(tmp_path, monkeypatch):
+    exe = tmp_path / "codex.exe"
+    exe.write_bytes(b"fake native exe")
+    monkeypatch.setattr(engine.shutil, "which", lambda name: str(exe) if name == "codex" else None)
+    workspace = tmp_path / "run" / "guide_v1"
+    workspace.mkdir(parents=True)
+    calls = []
+
+    def fake_run(args, **kwargs):
+        calls.append((args, kwargs))
+        Path(args[args.index("-o") + 1]).write_text(json.dumps({"answer": "ok"}), encoding="utf-8")
+        return subprocess.CompletedProcess(args, 0, "", "")
+
+    monkeypatch.setattr(engine.subprocess, "run", fake_run)
+    agent = engine.CodexAgent()
+    system = 'line1\n" & echo INJECTED'
+    result = agent.json(system, "q", schemas.Plan.json_schema(), {"answer": "fallback"}, workspace)
+    args, kwargs = calls[-1]
+    assert result.output == {"answer": "ok"} and result.error is None
+    assert args[0] == str(exe.resolve()) and args[1] == "exec" and args[-1] == "-"
+    assert args[args.index("-s") + 1] == "read-only" and args[args.index("-C") + 1] == str(workspace)
+    assert system in kwargs["input"] and system not in args and kwargs["cwd"] == workspace
+    assert list(workspace.iterdir()) == []  # schema/answer stay outside the agent folder
+    sent = json.loads(Path(args[args.index("--output-schema") + 1]).read_text(encoding="utf-8"))
+    assert "source_reports" not in sent["properties"]
+    assert sent["required"] == list(sent["properties"]) and sent["additionalProperties"] is False
+    item = sent["properties"]["weeks"]["items"]["properties"]["items"]["items"]
+    assert set(item["required"]) == set(item["properties"])
+
+    monkeypatch.setattr(engine.subprocess, "run", lambda args, **kw: subprocess.CompletedProcess(args, 1, "", "boom"))
+    failed = agent.json("s", "u", {"type": "object"}, {"answer": "fallback"}, workspace)
+    assert failed.output == {"answer": "fallback"} and "boom" in failed.error
+    with pytest.raises(ValueError):
+        agent.json("s", "u", {"type": "object"}, {}, workspace, web=True)
+
+
+def test_codex_rejects_shim_only(monkeypatch):
+    monkeypatch.setattr(engine.shutil, "which", lambda name: "C:/npm/codex.cmd" if name == "codex" else None)
+    with pytest.raises(RuntimeError):
+        engine.resolve_codex_executable()
+
+
+def test_mixed_lineup_keeps_isolated_agents_on_claude():
+    settings = {"engine": "claude-code+codex", "lineup": {"guide": "codex", "task_author": "claude-code"}}
+    assert engine.agent_engine(settings, "guide_v1") == "codex"
+    assert engine.agent_engine(settings, "guide_next") == "codex"
+    assert engine.agent_engine(settings, "task_author") == "claude-code"
+    assert engine.agent_engine(settings, "baseline") == "claude-code"
+    for agent in ("footprint", "research", "practical", "experience"):
+        assert engine.agent_engine({**settings, "lineup": {"guide": "codex"}}, agent) == "claude-code"
+    assert engine.agent_engine({"engine": "mock"}, "guide_v1") == "mock"
