@@ -42,8 +42,8 @@ def _mock_error_stage(journey: str, progress: Callable[[str], None]) -> None:
 
 def _load_pipeline_stages() -> None:
     """The pipeline module can register additional stages when it is added."""
-    if importlib.util.find_spec("giljabi.stages") is not None:
-        importlib.import_module("giljabi.stages")
+    if importlib.util.find_spec("giljabi.pipeline") is not None:
+        importlib.import_module("giljabi.pipeline")
 
 
 def _status_file(journey: str) -> Path:
