@@ -2,9 +2,9 @@
 from __future__ import annotations
 
 import os
-import re
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -26,21 +26,32 @@ def grade(task: Task, observed: str | int | Path | None, test_dir: Path | None =
             run_dir = Path(temporary)
             shutil.copy2(source, run_dir / Path(task.practice_file).name)
             shutil.copy2(test_dir / Path(task.test_file).name, run_dir / Path(task.test_file).name)
-            env = os.environ.copy()
-            env["PYTEST_DISABLE_PLUGIN_AUTOLOAD"] = "1"
+            env = {key: value for key, value in os.environ.items()
+                   if key.upper() in {"PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP"}}
+            env.update(PYTHONIOENCODING="utf-8", PYTEST_DISABLE_PLUGIN_AUTOLOAD="1",
+                       PYTHONDONTWRITEBYTECODE="1")
+            report = run_dir / "result.xml"
             try:
-                proc = subprocess.run([sys.executable, "-m", "pytest", "-q", Path(task.test_file).name],
+                proc = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
+                                       f"--rootdir={run_dir}", f"--confcutdir={run_dir}",
+                                       f"--junitxml={report}", Path(task.test_file).name],
                                       cwd=run_dir, capture_output=True, text=True, timeout=timeout,
                                       env=env)
                 log = (proc.stdout + proc.stderr)[-20000:]
-                passed = sum(int(n) for n in re.findall(r"(\d+) passed", log))
-                failed = sum(int(n) for n in re.findall(r"(\d+) failed", log))
-                errors = sum(int(n) for n in re.findall(r"(\d+) error(?:s)?", log))
-                total = passed + failed + errors
+                if report.is_file():
+                    root = ET.parse(report).getroot()
+                    cases = list(root.iter("testcase"))
+                    total = len(cases)
+                    passed = sum(not any(case.find(tag) is not None for tag in ("failure", "error", "skipped"))
+                                 for case in cases)
+                else:
+                    passed, total = 0, 0
                 return TaskResult(task.id, proc.returncode == 0 and total > 0,
                                   f"{passed}/{total}", now, log)
             except subprocess.TimeoutExpired:
                 return TaskResult(task.id, False, "0/0", now, f"pytest 시간 제한 {timeout}초 초과")
+            except ET.ParseError:
+                return TaskResult(task.id, False, "0/0", now, "pytest 결과 XML 파싱 실패")
     if task.criterion_type == "count":
         try:
             number = int(observed) if observed is not None else 0
@@ -69,7 +80,7 @@ def grade_and_record(journey: str, week: int, task_id: str,
     task = next((item for item in sheet.tasks if item.id == task_id), None)
     if task is None:
         raise KeyError(task_id)
-    result = grade(task, observed, journey_dir(journey) / "exercises", timeout)
+    result = grade(task, observed, journey_dir(journey) / "exercises" / f"week{week}", timeout)
     name = f"results_week{week}.json"
     path = journey_dir(journey) / name
     results = load_json(journey, name) if path.exists() else []

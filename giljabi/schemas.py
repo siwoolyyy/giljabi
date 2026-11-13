@@ -131,9 +131,18 @@ class ResearchItem(Contract):
 
 
 @dataclass
+class FailureCase(Contract):
+    content: str
+    evidence_refs: list[str]
+
+    def __post_init__(self):
+        _check_evidence_refs(self.evidence_refs)
+
+
+@dataclass
 class ResearchReport(Contract):
     items: list[ResearchItem]
-    failure_cases: list[str]
+    failure_cases: list[FailureCase]
     sample_count: int
 
 

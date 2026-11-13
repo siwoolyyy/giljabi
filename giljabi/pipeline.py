@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import mock_data, prompts
+from .conditions import NEGATIVE_MOODS, WEEKDAYS_KO
 from .engine import make_llm
 from .isolation import prepare_run
 from .jobs import register_stage
@@ -16,6 +17,32 @@ from .store import journey_dir, load_json, save_json
 Progress = Callable[[str], None]
 READ_WRITE = ["Read", "Write"]
 WEB_WRITE = ["WebSearch", "WebFetch", "Write"]
+FILE_MEANINGS = {
+    "record.json": "처음 질문 답과 목표를 담은 내 기록",
+    "footprint.json": "발자국보고서; 항목 번호 F1, F2처럼 인용",
+    "research.json": "조사보고서; 항목 번호 R1, R2처럼 인용",
+    "plan_v1.json": "길잡이의 2주 계획 초안 v1",
+    "red_pen_practical.json": "현실 검토자의 빨간펜 P 번호",
+    "red_pen_experience.json": "경험 검토자의 빨간펜 E 번호",
+    "confirmed_plan.json": "사람이 확정한 2주 계획",
+    "conditions.json": "날짜별 컨디션 기록",
+    "path_history.json": "이전 2주 길의 결산 기록",
+    "diary.json": "선택 일기",
+    "diary.md": "선택 일기",
+    "next_two_weeks.json": "2주 결산의 코드 계산 사실",
+}
+
+
+def _file_meaning(name: str) -> str:
+    if name in FILE_MEANINGS:
+        return FILE_MEANINGS[name]
+    if name.startswith("results_week"):
+        return "해당 주차 과제 제출과 채점 결과"
+    if name.startswith("tasks_week"):
+        return "해당 주차에 낸 과제의 요일·완료 기준"
+    if name.startswith("week") and name.endswith("_facts.json"):
+        return "해당 주차 결과를 코드로 계산한 사실"
+    return "이 단계에 필요한 기록"
 
 
 def _engine(journey: str) -> str:
@@ -24,19 +51,21 @@ def _engine(journey: str) -> str:
 
 
 def _invoke(journey: str, agent: str, files: list[str], schema: dict, fallback: dict,
-            *, web: bool = False, user: str = "") -> tuple[dict, list[str]]:
+            *, web: bool = False, user: str = "", private_fields: tuple[str, ...] = ()) -> tuple[dict, list[str]]:
     mode = _engine(journey)
     tools = WEB_WRITE if web else READ_WRITE
     workspace = prepare_run(journey, agent, files, tools, web, mode, restricted=True)
     if web and files:
         raise ValueError("Web researcher must receive no files")
     instruction = prompts.COMMON + "\n" + prompts.PROMPTS[agent]
-    request = user if web else "받은 파일을 읽고 JSON 스키마에 맞는 결과를 작성하라. " + user
+    inputs = "\n".join(f"- {name}: {_file_meaning(name)}" for name in files)
+    request = user if web else f"받은 파일 (Read로 정확한 경로를 열 것):\n{inputs}\n최종 structured_output JSON으로 답하라. {user}"
     result = make_llm(mode).json(instruction, request, schema, fallback, workspace,
                                  tools=tools, restricted=True, web=web)
     if result.error:
         raise RuntimeError(f"{agent}: {result.error}")
-    (workspace / "output.json").write_text(json.dumps(result.output, ensure_ascii=False, indent=2), encoding="utf-8")
+    public_output = {key: value for key, value in result.output.items() if key not in private_fields}
+    (workspace / "output.json").write_text(json.dumps(public_output, ensure_ascii=False, indent=2), encoding="utf-8")
     save_json(journey, f"audit/{agent}-{workspace.parent.name}.json", {
         "agent": agent, "run": workspace.parent.name, "error": result.error,
         "fetched_urls": result.fetched_urls, "searched_queries": result.searched_queries})
@@ -69,8 +98,20 @@ def _validate_research(raw: dict, fetched: list[str]) -> tuple[ResearchReport, l
                 kept.append(ResearchItem.from_dict(item))
             except (TypeError, ValueError, KeyError):
                 reasons.append({"item": item, "reason": "형식 오류"})
-    failures = [x for x in raw.get("failure_cases", []) if isinstance(x, str) and x.strip()]
-    return ResearchReport(kept, failures or ["못 찾음"], len(kept)), reasons
+    from .schemas import FailureCase
+    valid_refs = {f"R{item.number}" for item in kept}
+    failures = []
+    for item in raw.get("failure_cases", []):
+        if (not isinstance(item, dict) or not str(item.get("content", "")).strip()
+                or not item.get("evidence_refs")
+                or any(ref not in valid_refs for ref in item["evidence_refs"])):
+            reasons.append({"item": item, "reason": "실패 사례 근거 없음"})
+            continue
+        try:
+            failures.append(FailureCase.from_dict(item))
+        except (TypeError, ValueError, KeyError):
+            reasons.append({"item": item, "reason": "실패 사례 형식 오류"})
+    return ResearchReport(kept, failures or [FailureCase("못 찾음", [])], len(kept)), reasons
 
 
 def _validate_plan(raw: dict, allowed: set[str], version: int) -> tuple[Plan, list[dict]]:
@@ -120,7 +161,20 @@ def footprint(journey: str, progress: Progress = lambda _: None) -> None:
     progress("발자국 읽는 중")
     if not (journey_dir(journey) / "record.json").exists():
         raise FileNotFoundError("record.json")
-    raw, _ = _invoke(journey, "footprint", ["record.json"], FootprintReport.json_schema(), mock_data.FOOTPRINT)
+    root = journey_dir(journey)
+    optional = ["conditions.json", "diary.json", "diary.md", "path_history.json", "next_two_weeks.json"]
+    optional += sorted(path.name for path in root.glob("results_week*.json"))
+    optional += sorted(path.name for path in root.glob("week*_facts.json"))
+    files = ["record.json"] + [name for name in optional if (root / name).is_file()]
+    fallback = json.loads(json.dumps(mock_data.FOOTPRINT, ensure_ascii=False))
+    if (root / "next_two_weeks.json").is_file():
+        facts = load_json(journey, "next_two_weeks.json")
+        dates = [result["checked_at"][:10] for week in (1, 2)
+                 for result in load_json(journey, f"results_week{week}.json")]
+        fallback["items"].append({"number": 3,
+            "content": f"지난 2주 완료 과제 {facts['completed_tasks']}개, 통과 테스트 {facts['passed_tests']}개",
+            "evidence_dates": sorted(set(dates))})
+    raw, _ = _invoke(journey, "footprint", files, FootprintReport.json_schema(), fallback)
     save_json(journey, "footprint.json", FootprintReport.from_dict(raw))
 
 
@@ -169,20 +223,74 @@ def plan(journey: str, progress: Progress = lambda _: None) -> None:
     _discard(journey, "plan_v2", discarded)
 
 
-def _write_exercises(journey: str, sheet: TaskSheet, files: list[dict]) -> None:
-    root = journey_dir(journey) / "exercises"
-    root.mkdir(parents=True, exist_ok=True)
-    supplied = {x.get("name"): x.get("content") for x in files if isinstance(x, dict)}
+def _python_filename(name: str | None) -> bool:
+    if not isinstance(name, str) or Path(name).name != name or not name.endswith(".py"):
+        return False
+    stem = Path(name).stem
+    reserved = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)),
+                *(f"LPT{i}" for i in range(1, 10))}
+    return stem.isidentifier() and stem.upper() not in reserved
+
+
+def _check_exercise(task, supplied: dict, solutions: dict) -> str | None:
+    """Return a reason if the test cannot distinguish blank from reference answer."""
+    if not (_python_filename(task.practice_file) and _python_filename(task.test_file)):
+        return "잘못된 연습/테스트 파일 이름"
+    if task.practice_file == task.test_file:
+        return "연습파일과 테스트 파일 이름이 같음"
+    practice = supplied.get(task.practice_file)
+    test = supplied.get(task.test_file)
+    solution = solutions.get(task.id)
+    if any(not isinstance(code, str) or not code.strip() for code in (practice, test, solution)):
+        return "연습파일·테스트·참고 정답 중 누락"
+    import tempfile
+    from .grading import grade
+    with tempfile.TemporaryDirectory() as temp:
+        root = Path(temp)
+        (root / task.practice_file).write_text(practice, encoding="utf-8")
+        (root / task.test_file).write_text(test, encoding="utf-8")
+        answer = root / "reference_answer.py"
+        answer.write_text(solution, encoding="utf-8")
+        blank_result = grade(task, root / task.practice_file, root)
+        answer_result = grade(task, answer, root)
+        if blank_result.completed:
+            return "빈칸 연습파일에서도 테스트 통과"
+        if not answer_result.completed:
+            return "참고 정답에서도 테스트 실패"
+    return None
+
+
+def _validate_and_save_exercises(journey: str, week: int, sheet: TaskSheet, raw: dict) -> list[dict]:
+    supplied = {x.get("name"): x.get("content") for x in raw.get("files", []) if isinstance(x, dict)}
+    solutions = {x.get("task_id"): x.get("content") for x in raw.get("solutions", []) if isinstance(x, dict)}
+    problems = []
+    used = set()
+    checked = []
     for task in sheet.tasks:
         if task.criterion_type != "test":
             continue
-        for name in (task.practice_file, task.test_file):
-            if not name or Path(name).name != name or not name.endswith(".py"):
-                raise ValueError("Invalid exercise filename")
-            content = supplied.get(name)
-            if not isinstance(content, str):
-                raise ValueError(f"Missing exercise code: {name}")
-            (root / name).write_text(content, encoding="utf-8")
+        if task.practice_file in used or task.test_file in used:
+            reason = "다른 과제와 파일 이름 중복"
+        else:
+            reason = _check_exercise(task, supplied, solutions)
+        if reason:
+            problems.append({"task_id": task.id, "reason": reason})
+        else:
+            checked.append(task)
+            used.update((task.practice_file, task.test_file))
+    if problems:
+        return problems
+    if not checked:
+        return []
+    root = journey_dir(journey) / "exercises" / f"week{week}"
+    private = journey_dir(journey) / "private" / "solutions" / f"week{week}"
+    root.mkdir(parents=True, exist_ok=True)
+    private.mkdir(parents=True, exist_ok=True)
+    for index, task in enumerate(checked, 1):
+        (root / task.practice_file).write_text(supplied[task.practice_file], encoding="utf-8")
+        (root / task.test_file).write_text(supplied[task.test_file], encoding="utf-8")
+        (private / f"solution_{index:02d}.py").write_text(solutions[task.id], encoding="utf-8")
+    return []
 
 
 def _task_fallback(week: int) -> dict:
@@ -194,22 +302,49 @@ def _task_fallback(week: int) -> dict:
     else:
         sheet = {"week": week, "tasks": [{"id": "t4", "week": week, "day": "일요일", "work": "MNIST 실행 결과 세 줄 정리", "criterion_type": "text", "criterion_value": 3}]}
         files = []
-    return {"sheet": sheet, "files": files}
+    solutions = [{"task_id": task["id"], "content": mock_data.ANSWER[task["id"]]}
+                 for task in sheet["tasks"] if task["criterion_type"] == "test"]
+    return {"sheet": sheet, "files": files, "solutions": solutions}
 
 
 def _author_tasks(journey: str, week: int, previous: str | None = None) -> None:
-    files = ["confirmed_plan.json"] + ([previous] if previous else [])
+    files = ["confirmed_plan.json"]
+    if previous:
+        files += [f"tasks_week{week - 1}.json", f"results_week{week - 1}.json", previous]
     fallback = _task_fallback(week)
+    code_item = {"type": "object", "properties": {
+        "name": {"type": "string"}, "content": {"type": "string"}}, "required": ["name", "content"]}
+    solution_item = {"type": "object", "properties": {
+        "task_id": {"type": "string"}, "content": {"type": "string"}}, "required": ["task_id", "content"]}
     schema = {"type": "object", "properties": {"sheet": TaskSheet.json_schema(),
-              "files": {"type": "array", "items": {"type": "object", "properties": {
-                  "name": {"type": "string"}, "content": {"type": "string"}},
-                  "required": ["name", "content"]}}}, "required": ["sheet", "files"]}
-    raw, _ = _invoke(journey, "task_author", files, schema, fallback,
-                     user=f"{week}주차 과제. 지난주 결과의 사실만 반영하라.")
-    sheet = TaskSheet.from_dict(raw["sheet"])
-    if sheet.week != week or any(task.week != week for task in sheet.tasks):
-        raise ValueError("Task week mismatch")
-    _write_exercises(journey, sheet, raw["files"])
+              "files": {"type": "array", "items": code_item},
+              "solutions": {"type": "array", "items": solution_item}},
+              "required": ["sheet", "files", "solutions"]}
+    history = []
+    for attempt in (1, 2):
+        raw, _ = _invoke(journey, "task_author", files, schema, fallback,
+                         user=f"{week}주차 과제. 지난주 결과의 사실만 반영하라. 재출제 시도 {attempt}/2.",
+                         private_fields=("solutions",))
+        sheet = TaskSheet.from_dict(raw["sheet"])
+        if sheet.week != week or any(task.week != week for task in sheet.tasks):
+            raise ValueError("Task week mismatch")
+        problems = _validate_and_save_exercises(journey, week, sheet, raw)
+        history.extend({**item, "attempt": attempt} for item in problems)
+        if not problems:
+            break
+    if problems:
+        bad_ids = {item["task_id"] for item in problems}
+        from dataclasses import replace
+        sheet.tasks = [replace(task, criterion_type="text", criterion_value=3,
+                               practice_file=None, test_file=None,
+                               work=task.work + " (세 줄 정리)") if task.id in bad_ids else task
+                       for task in sheet.tasks]
+        # Valid tasks from the second attempt are still published.
+        clean = {"files": raw.get("files", []), "solutions": raw.get("solutions", [])}
+        valid_sheet = TaskSheet(week, [task for task in TaskSheet.from_dict(raw["sheet"]).tasks
+                                      if task.id not in bad_ids])
+        _validate_and_save_exercises(journey, week, valid_sheet, clean)
+    _discard(journey, f"tasks_week{week}", history)
     save_json(journey, f"tasks_week{week}.json", sheet)
 
 
@@ -226,21 +361,30 @@ def _week_facts(journey: str, week: int) -> dict:
     results = [TaskResult.from_dict(x) for x in raw]
     by_id = {x.task_id: x for x in results}
     incomplete = [task.id for task in sheet.tasks if not by_id.get(task.id) or not by_id[task.id].completed]
-    failed_tests = [task.id for task in sheet.tasks if task.criterion_type == "test" and task.id in incomplete]
+    not_submitted = [task.id for task in sheet.tasks if task.id not in by_id or
+                     by_id[task.id].test_log == "제출 파일 없음"]
+    failed_tests = [task.id for task in sheet.tasks if task.criterion_type == "test"
+                    and task.id in by_id and task.id not in not_submitted and not by_id[task.id].completed]
     checks_path = journey_dir(journey) / "conditions.json"
     checks = json.loads(checks_path.read_text(encoding="utf-8")) if checks_path.exists() else []
     from collections import Counter
     from datetime import date
-    broken = Counter()
+    broken = Counter(task.day for task in sheet.tasks if task.id in incomplete)
+    incomplete_by_day = dict(broken)
+    bad_conditions = Counter()
     for check in checks:
-        if check.get("mood") in {"😫", "😞", "힘듦", "bad"}:
+        if check.get("mood") in NEGATIVE_MOODS:
             try:
-                broken[date.fromisoformat(check["date"]).strftime("%A")] += 1
+                day = WEEKDAYS_KO[date.fromisoformat(check["date"]).weekday()]
+                bad_conditions[day] += 1
+                broken[day] += 1
             except (KeyError, ValueError):
                 pass
-    return {"incomplete_task_ids": incomplete, "failed_test_ids": failed_tests,
+    return {"incomplete_task_ids": incomplete, "not_submitted_ids": not_submitted,
+            "failed_test_ids": failed_tests, "incomplete_by_day": incomplete_by_day,
+            "bad_condition_by_day": dict(bad_conditions),
             "frequently_broken_days": [day for day, count in broken.items() if count >= 2],
-            "completed_count": sum(x.completed for x in results),
+            "completed_count": sum(bool(by_id.get(task.id) and by_id[task.id].completed) for task in sheet.tasks),
             "passed_test_count": sum(task.criterion_type == "test" and by_id.get(task.id) is not None
                                      and by_id[task.id].completed for task in sheet.tasks)}
 
@@ -272,19 +416,29 @@ def wrapup(journey: str, progress: Progress = lambda _: None) -> None:
     save_json(journey, "path_entry.json", entry)
     history_path = journey_dir(journey) / "path_history.json"
     history = json.loads(history_path.read_text(encoding="utf-8")) if history_path.exists() else []
+    history = [old for old in history if old.get("period") != entry.period]
     history.append(entry.to_dict())
     save_json(journey, "path_history.json", history)
     save_json(journey, "next_two_weeks.json", {"source": "1–2주 결과", "goal": confirmed.goal,
               "week1_facts": load_json(journey, "week1_facts.json"), "week2_facts": two,
-              "next_step": "미완료 과제를 먼저 재시도하고 MNIST를 확장"})
-    from .schemas import PlanWeek
-    refs = next((item.evidence_refs for week in confirmed.weeks for item in week.items if item.evidence_refs), [])
-    missed = load_json(journey, "week1_facts.json")["incomplete_task_ids"] + two["incomplete_task_ids"]
-    retry = f"미완료 과제 {', '.join(missed)} 다시 시도" if missed else "MNIST 실행 과정을 다시 정리"
-    next_plan = Plan(1, confirmed.goal + " 다음 2주", [
-        PlanWeek(3, [PlanItem("next3", retry, refs)]),
-        PlanWeek(4, [PlanItem("next4", "MNIST 예제를 변형해 결과 기록", refs)])])
-    save_json(journey, "next_plan.json", next_plan)
+              "completed_tasks": completed, "passed_tests": entry.passed_tests})
+    # A new footprint includes the observed results before the guide drafts the next path.
+    footprint(journey, progress)
+    next_plan(journey, progress)
+
+
+@register_stage("next_plan")
+def next_plan(journey: str, progress: Progress = lambda _: None) -> None:
+    progress("다음 2주 길잡이 초안 작성 중")
+    files = ["footprint.json", "research.json", "confirmed_plan.json", "next_two_weeks.json"]
+    raw, _ = _invoke(journey, "guide_next", files, Plan.json_schema(), mock_data.NEXT_PLAN,
+                     user="직전 2주 결과를 반영한 3·4주 계획 초안을 작성하라.")
+    f_ids, r_ids = _report_ids(journey)
+    result, discarded = _validate_plan(raw, f_ids | r_ids, 1)
+    _discard(journey, "next_plan", discarded)
+    if not any(week.items for week in result.weeks):
+        raise ValueError("다음 계획에 근거가 유효한 항목이 없습니다")
+    save_json(journey, "next_plan.json", result)
 
 
 @register_stage("baseline")

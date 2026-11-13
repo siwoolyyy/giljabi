@@ -235,7 +235,7 @@ def test_status_and_store_retry_permission_error(tmp_path, monkeypatch):
     (schemas.Journey, schemas.Journey("PyTorch", {"weekday": "30 min"})),
     (schemas.ConditionCheck, schemas.ConditionCheck("2026-11-12", "🙂", "okay")),
     (schemas.FootprintReport, schemas.FootprintReport([schemas.FootprintItem(1, "morning", ["2026-11-12"])], ["learn basics"], ["real name"])),
-    (schemas.ResearchReport, schemas.ResearchReport([schemas.ResearchItem(1, "official", "https://example.org", "공식", "2026", "excerpt")], ["not found"], 1)),
+    (schemas.ResearchReport, schemas.ResearchReport([schemas.ResearchItem(1, "official", "https://example.org", "공식", "2026", "excerpt")], [schemas.FailureCase("not found", ["R1"])], 1)),
     (schemas.Plan, schemas.Plan(2, "MNIST", [schemas.PlanWeek(1, [schemas.PlanItem("p1", "tensors", ["F1", "R2"], ["P1", "E1"])])])),
     (schemas.RedPen, schemas.RedPen("P1", "현실 검토자", "p1", "too much", ["F1"])),
     (schemas.RedPenReport, schemas.RedPenReport([schemas.RedPen("E1", "경험 검토자", "p1", "try Colab", ["R2"])])),
