@@ -18,8 +18,8 @@
 | plan | `footprint.json`, `research.json` → 계획 v1; 현실 검토자는 footprint+v1, 경험 검토자는 research+v1; v2는 v1+두 빨간펜 | `plan_v1.json`, 두 `red_pen_*.json`, `plan_v2.json`, 검증 로그 |
 | tasks | 사람이 확정한 `confirmed_plan.json` | `tasks_week1.json`, `exercises/week1/exercise_XX.py`, `exercises/week1/test_exercise_XX.py` |
 | weekly | `tasks_week1.json`, `results_week1.json`, `conditions.json` | `week1_facts.json`, `week1_summary.json`, 조정된 `tasks_week2.json` |
-| wrapup | 1주차 요약, 2주차 과제/결과, 확정 계획 | `path_entry.json`, `path_history.json`, 사실 집계 `next_two_weeks.json`; 발자국을 새 결과로 갱신 |
-| next_plan | 갱신된 발자국, 조사보고서, 확정 계획, 결산 사실 | 길잡이 에이전트가 작성한 3·4주 `next_plan.json` 초안 |
+| wrapup | 1주차 요약, 2주차 과제/결과, 확정 계획 | `path_entry.json`, `path_history.json`, 사실 집계 `next_two_weeks.json`; `footprint_c2.json` 생성 및 `research_c2.json` 스냅샷 보관 |
+| next_plan | 2주기 발자국·조사 스냅샷, 확정 계획, 결산 사실 | 길잡이 에이전트가 작성한 3·4주 `next_plan.json` 초안 |
 | baseline | 처음 기록, 발자국보고서, 조사보고서 | 단일 에이전트의 최초 계획·자체 검토·수정 계획을 묶은 `baseline.json` |
 
 모든 에이전트 실행의 입력 파일/도구 권한은 `runs/<시각>/<에이전트>.manifest.json`에 남는다. 조사자는 빈 파일 목록, `WebSearch,WebFetch,Write`만 받는다. 나머지는 `Read,Write`이며 모두 restricted이다. `audit/`에는 웹 URL/검색어 및 엔진 오류를 기록한다. 엔진 오류는 mock 결과를 실제 응답처럼 저장하지 않고 실패로 처리한다.
@@ -33,7 +33,7 @@
 
 ## 검증
 
-`python -m pytest -q` → **38 passed in 59.50s**. Mock 전체 흐름에서 모든 파일이 생성되고, 첫 주 과제 3개와 빨간펜 4개를 확인했다. 정답 제출은 실제 pytest `1/1` 통과, 빈칸은 `0/1` 실패했다. 연 적 없는 URL, 근거가 없는 빨간펜, 네 번째 빨간펜 제거와 매니페스트의 입력 분리를 확인했다.
+`python -m pytest -q` → **40 passed in 65.95s**. Mock 전체 흐름에서 모든 파일이 생성되고, 첫 주 과제 3개와 빨간펜 4개를 확인했다. 정답 제출은 실제 pytest `1/1` 통과, 빈칸은 `0/1` 실패했다. 연 적 없는 URL, 근거가 없는 빨간펜, 네 번째 빨간펜 제거와 매니페스트의 입력 분리를 확인했다.
 
 ## 확인 못 한 것
 
@@ -55,3 +55,10 @@
 | S6 | 로그 문자열 대신 pytest `--junitxml`의 testcase 결과로 통과/전체 수를 계산한다. | 테스트 출력의 `99 passed` 문자열이 통과 수를 부풀리지 않음 확인 |
 
 코드 실행은 최소 환경과 격리된 임시 cwd에서 수행하지만 운영체제 수준 파일 접근 차단은 제공하지 않는다. 생성 테스트의 사용자 검토 UI와 샌드박스 안내는 이 작업의 `app.py`/README 범위 밖이므로 후속 화면 작업에서 연결해야 한다. 실제 Claude Code CLI와 웹 통합 호출은 여전히 확인하지 않았다.
+
+## R1·R2
+
+- **R1 — 사이클별 근거 고정:** 첫 사이클 보고서를 `footprint_c1.json`·`research_c1.json`으로 보관하고 기존 `footprint.json`·`research.json`도 유지한다. 결산 후 발자국은 `footprint_c2.json`에만 저장한다. 새 웹 질문 승인이 없으므로 조사보고서는 1주기 내용을 `research_c2.json`으로 복사해 출처를 고정한다. `plan_v1.json`, `plan_v2.json`, 두 빨간펜, 기준선은 `source_reports`에 1주기 경로를, `next_plan.json`은 2주기 경로를 기록한다. `resolve_evidence()`는 계획/검토 문서에 기록된 보고서에서 F/R 번호를 찾는다. 계획이 참조하는 스냅샷은 단계 재실행으로 덮어쓰지 않으며, 결산 재실행 시 이미 만든 2주기 초안을 다시 생성하지 않는다. 회귀 테스트에서는 2주기 F2 내용을 의도적으로 바꾸고도 이전 계획과 빨간펜의 F2가 1주기 원래 내용으로 해석되는지 확인했다.
+- **R2 — skip은 미완료:** pytest JUnit XML에서 `skipped_count`를 별도로 세어 `TaskResult`에 저장한다. 완료는 종료 코드 0, 테스트 1개 이상, 전부 통과 조건을 모두 만족해야 한다. 전부 skip인 실행은 `0/1`, 통과 1개와 skip 1개는 `1/2`로 기록되며 둘 다 미완료인 회귀 테스트를 추가했다.
+
+최종 검증: `python -m pytest -q` → **40 passed in 65.95s**. 실제 Claude Code 경로와 신규 웹 조사로 2주기 조사보고서를 교체하는 흐름은 실행하지 않았다.

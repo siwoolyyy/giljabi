@@ -42,12 +42,13 @@ def grade(task: Task, observed: str | int | Path | None, test_dir: Path | None =
                     root = ET.parse(report).getroot()
                     cases = list(root.iter("testcase"))
                     total = len(cases)
+                    skipped = sum(case.find("skipped") is not None for case in cases)
                     passed = sum(not any(case.find(tag) is not None for tag in ("failure", "error", "skipped"))
                                  for case in cases)
                 else:
-                    passed, total = 0, 0
-                return TaskResult(task.id, proc.returncode == 0 and total > 0,
-                                  f"{passed}/{total}", now, log)
+                    passed, total, skipped = 0, 0, 0
+                return TaskResult(task.id, proc.returncode == 0 and total > 0 and passed == total,
+                                  f"{passed}/{total}", now, log, skipped)
             except subprocess.TimeoutExpired:
                 return TaskResult(task.id, False, "0/0", now, f"pytest 시간 제한 {timeout}초 초과")
             except ET.ParseError:

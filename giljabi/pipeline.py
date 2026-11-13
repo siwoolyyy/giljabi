@@ -36,6 +36,10 @@ FILE_MEANINGS = {
 def _file_meaning(name: str) -> str:
     if name in FILE_MEANINGS:
         return FILE_MEANINGS[name]
+    if name.startswith("footprint_c") and name.endswith(".json"):
+        return "해당 사이클의 발자국보고서; F 번호는 이 파일에서만 해석"
+    if name.startswith("research_c") and name.endswith(".json"):
+        return "해당 사이클의 조사보고서; R 번호는 이 파일에서만 해석"
     if name.startswith("results_week"):
         return "해당 주차 과제 제출과 채점 결과"
     if name.startswith("tasks_week"):
@@ -76,10 +80,39 @@ def _discard(journey: str, stage: str, reasons: list[dict]) -> None:
     save_json(journey, f"validation/{stage}.json", {"discarded_count": len(reasons), "discarded": reasons})
 
 
-def _report_ids(journey: str) -> tuple[set[str], set[str]]:
-    footprints = load_json(journey, "footprint.json", FootprintReport)
-    research = load_json(journey, "research.json", ResearchReport)
+def _sources(cycle: int) -> dict[str, str]:
+    if cycle < 1:
+        raise ValueError("Cycle must be positive")
+    return {"footprint": f"footprint_c{cycle}.json", "research": f"research_c{cycle}.json"}
+
+
+def _report_ids(journey: str, cycle: int = 1) -> tuple[set[str], set[str]]:
+    sources = _sources(cycle)
+    root = journey_dir(journey)
+    footprint_file = sources["footprint"] if cycle > 1 or (root / sources["footprint"]).is_file() else "footprint.json"
+    research_file = sources["research"] if cycle > 1 or (root / sources["research"]).is_file() else "research.json"
+    footprints = load_json(journey, footprint_file, FootprintReport)
+    research = load_json(journey, research_file, ResearchReport)
     return ({f"F{x.number}" for x in footprints.items}, {f"R{x.number}" for x in research.items})
+
+
+def resolve_evidence(journey: str, document: Plan | RedPenReport, reference: str) -> dict:
+    """Resolve a plan or review's F/R number through its frozen report path."""
+    source_key, contract = ("footprint", FootprintReport) if reference.startswith("F") else ("research", ResearchReport)
+    sources = document.source_reports or _sources(1)
+    path = sources[source_key]
+    if not document.source_reports and not (journey_dir(journey) / path).is_file():
+        path = f"{source_key}.json"
+    report = load_json(journey, path, contract)
+    for item in report.items:
+        if f"{reference[0]}{item.number}" == reference:
+            return item.to_dict()
+    raise KeyError(reference)
+
+
+def resolve_plan_evidence(journey: str, plan: Plan, reference: str) -> dict:
+    """Backward compatible plan evidence helper."""
+    return resolve_evidence(journey, plan, reference)
 
 
 def _validate_research(raw: dict, fetched: list[str]) -> tuple[ResearchReport, list[dict]]:
@@ -157,11 +190,15 @@ def _validate_pens(raw: dict, reviewer: str, allowed: set[str], targets: set[str
 
 
 @register_stage("footprint")
-def footprint(journey: str, progress: Progress = lambda _: None) -> None:
+def footprint(journey: str, progress: Progress = lambda _: None, *, cycle: int = 1) -> None:
     progress("발자국 읽는 중")
     if not (journey_dir(journey) / "record.json").exists():
         raise FileNotFoundError("record.json")
     root = journey_dir(journey)
+    if cycle == 1 and (root / "plan_v1.json").is_file() and (root / "footprint_c1.json").is_file():
+        raise RuntimeError("1주기 계획이 참조한 발자국보고서는 덮어쓸 수 없습니다")
+    if cycle == 2 and (root / "next_plan.json").is_file():
+        raise RuntimeError("2주기 초안이 참조한 발자국보고서는 덮어쓸 수 없습니다")
     optional = ["conditions.json", "diary.json", "diary.md", "path_history.json", "next_two_weeks.json"]
     optional += sorted(path.name for path in root.glob("results_week*.json"))
     optional += sorted(path.name for path in root.glob("week*_facts.json"))
@@ -175,19 +212,29 @@ def footprint(journey: str, progress: Progress = lambda _: None) -> None:
             "content": f"지난 2주 완료 과제 {facts['completed_tasks']}개, 통과 테스트 {facts['passed_tests']}개",
             "evidence_dates": sorted(set(dates))})
     raw, _ = _invoke(journey, "footprint", files, FootprintReport.json_schema(), fallback)
-    save_json(journey, "footprint.json", FootprintReport.from_dict(raw))
+    report = FootprintReport.from_dict(raw)
+    save_json(journey, _sources(cycle)["footprint"], report)
+    if cycle == 1:
+        save_json(journey, "footprint.json", report)
 
 
 @register_stage("research")
-def research(journey: str, progress: Progress = lambda _: None) -> None:
+def research(journey: str, progress: Progress = lambda _: None, *, cycle: int = 1) -> None:
     progress("승인 질문 조사 중")
+    root = journey_dir(journey)
+    if cycle == 1 and (root / "plan_v1.json").is_file() and (root / "research_c1.json").is_file():
+        raise RuntimeError("1주기 계획이 참조한 조사보고서는 덮어쓸 수 없습니다")
+    if cycle == 2 and (root / "next_plan.json").is_file():
+        raise RuntimeError("2주기 초안이 참조한 조사보고서는 덮어쓸 수 없습니다")
     approved = load_json(journey, "approved_questions.json")
     if not isinstance(approved, list) or not approved or any(not isinstance(q, str) or not q.strip() for q in approved):
         raise ValueError("사람이 승인한 질문 목록이 필요합니다")
     raw, urls = _invoke(journey, "research", [], ResearchReport.json_schema(), mock_data.RESEARCH,
                         web=True, user="\n".join(approved))
     report, discarded = _validate_research(raw, urls)
-    save_json(journey, "research.json", report)
+    save_json(journey, _sources(cycle)["research"], report)
+    if cycle == 1:
+        save_json(journey, "research.json", report)
     _discard(journey, "research", discarded)
 
 
@@ -197,6 +244,7 @@ def plan(journey: str, progress: Progress = lambda _: None) -> None:
     progress("계획 v1 작성 중")
     raw, _ = _invoke(journey, "guide_v1", ["footprint.json", "research.json"], Plan.json_schema(), mock_data.V1)
     v1, discarded = _validate_plan(raw, f_ids | r_ids, 1)
+    v1.source_reports = _sources(1)
     save_json(journey, "plan_v1.json", v1)
     _discard(journey, "plan_v1", discarded)
     targets = {item.id for week in v1.weeks for item in week.items}
@@ -205,6 +253,8 @@ def plan(journey: str, progress: Progress = lambda _: None) -> None:
     experience_raw, _ = _invoke(journey, "experience", ["research.json", "plan_v1.json"], RedPenReport.json_schema(), mock_data.PENS_E)
     practical, p_discard = _validate_pens(practical_raw, "현실 검토자", f_ids, targets)
     experience, e_discard = _validate_pens(experience_raw, "경험 검토자", r_ids, targets)
+    practical.source_reports = {"footprint": _sources(1)["footprint"]}
+    experience.source_reports = {"research": _sources(1)["research"]}
     save_json(journey, "red_pen_practical.json", practical)
     save_json(journey, "red_pen_experience.json", experience)
     _discard(journey, "red_pen_practical", p_discard)
@@ -212,6 +262,7 @@ def plan(journey: str, progress: Progress = lambda _: None) -> None:
     progress("계획 v2 작성 중")
     raw, _ = _invoke(journey, "guide_v2", ["plan_v1.json", "red_pen_practical.json", "red_pen_experience.json"], Plan.json_schema(), mock_data.V2)
     v2, discarded = _validate_plan(raw, f_ids | r_ids, 2)
+    v2.source_reports = _sources(1)
     valid_pens = {x.id for x in practical.items + experience.items}
     for week in v2.weeks:
         for item in week.items:
@@ -422,19 +473,31 @@ def wrapup(journey: str, progress: Progress = lambda _: None) -> None:
     save_json(journey, "next_two_weeks.json", {"source": "1–2주 결과", "goal": confirmed.goal,
               "week1_facts": load_json(journey, "week1_facts.json"), "week2_facts": two,
               "completed_tasks": completed, "passed_tests": entry.passed_tests})
-    # A new footprint includes the observed results before the guide drafts the next path.
-    footprint(journey, progress)
-    next_plan(journey, progress)
+    root = journey_dir(journey)
+    # Keep old journeys readable while ensuring each plan uses an immutable report snapshot.
+    for kind, contract in (("footprint", FootprintReport), ("research", ResearchReport)):
+        first = _sources(1)[kind]
+        if not (root / first).is_file():
+            save_json(journey, first, load_json(journey, f"{kind}.json", contract))
+    if not (root / "next_plan.json").is_file():
+        # No new web question has been approved, so the second cycle starts with a
+        # frozen copy of the first cycle's research and a fresh private footprint.
+        save_json(journey, _sources(2)["research"],
+                  load_json(journey, _sources(1)["research"], ResearchReport))
+        footprint(journey, progress, cycle=2)
+        next_plan(journey, progress)
 
 
 @register_stage("next_plan")
 def next_plan(journey: str, progress: Progress = lambda _: None) -> None:
     progress("다음 2주 길잡이 초안 작성 중")
-    files = ["footprint.json", "research.json", "confirmed_plan.json", "next_two_weeks.json"]
+    sources = _sources(2)
+    files = [sources["footprint"], sources["research"], "confirmed_plan.json", "next_two_weeks.json"]
     raw, _ = _invoke(journey, "guide_next", files, Plan.json_schema(), mock_data.NEXT_PLAN,
                      user="직전 2주 결과를 반영한 3·4주 계획 초안을 작성하라.")
-    f_ids, r_ids = _report_ids(journey)
+    f_ids, r_ids = _report_ids(journey, cycle=2)
     result, discarded = _validate_plan(raw, f_ids | r_ids, 1)
+    result.source_reports = sources
     _discard(journey, "next_plan", discarded)
     if not any(week.items for week in result.weeks):
         raise ValueError("다음 계획에 근거가 유효한 항목이 없습니다")
@@ -454,6 +517,8 @@ def baseline(journey: str, progress: Progress = lambda _: None) -> None:
     f_ids, r_ids = _report_ids(journey)
     first, first_discarded = _validate_plan(raw["initial_plan"], f_ids | r_ids, 1)
     revised, revised_discarded = _validate_plan(raw["revised_plan"], f_ids | r_ids, 2)
+    first.source_reports = _sources(1)
+    revised.source_reports = _sources(1)
     save_json(journey, "baseline.json", {"initial_plan": first.to_dict(),
               "self_review": [x for x in raw["self_review"] if isinstance(x, str) and x.strip()],
               "revised_plan": revised.to_dict()})

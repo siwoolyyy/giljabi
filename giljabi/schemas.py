@@ -1,7 +1,7 @@
 """Data contracts shared by the pipeline and the UI."""
 from __future__ import annotations
 
-from dataclasses import MISSING, asdict, dataclass, fields, is_dataclass
+from dataclasses import MISSING, asdict, dataclass, field, fields, is_dataclass
 import re
 from typing import Any, Literal, Union, get_args, get_origin, get_type_hints
 
@@ -173,6 +173,7 @@ class Plan(Contract):
     version: int
     goal: str
     weeks: list[PlanWeek]
+    source_reports: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass
@@ -193,6 +194,7 @@ class RedPen(Contract):
 @dataclass
 class RedPenReport(Contract):
     items: list[RedPen]
+    source_reports: dict[str, str] = field(default_factory=dict)
 
     def __post_init__(self):
         if len(self.items) > 3:
@@ -226,6 +228,7 @@ class TaskResult(Contract):
     observed_value: str | int | None
     checked_at: str
     test_log: str | None = None
+    skipped_count: int = 0
 
 
 @dataclass

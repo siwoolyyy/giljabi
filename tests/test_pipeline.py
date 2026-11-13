@@ -6,7 +6,7 @@ import pytest
 from giljabi import jobs, mock_data, pipeline, store
 from giljabi.engine import AgentResult
 from giljabi.grading import grade, grade_and_record
-from giljabi.schemas import Task, TaskSheet
+from giljabi.schemas import Plan, RedPenReport, Task, TaskSheet
 
 
 @pytest.fixture
@@ -33,7 +33,8 @@ def test_mock_full_flow_and_saved_files(journey):
     pipeline.run_demo_weeks(journey)
     pipeline.baseline(journey)
     root = store.journey_dir(journey)
-    for name in ["footprint.json", "research.json", "plan_v1.json", "red_pen_practical.json",
+    for name in ["footprint.json", "research.json", "footprint_c1.json", "research_c1.json",
+                 "footprint_c2.json", "research_c2.json", "plan_v1.json", "red_pen_practical.json",
                  "red_pen_experience.json", "plan_v2.json", "tasks_week1.json",
                  "tasks_week2.json", "week1_summary.json", "path_entry.json",
                  "next_two_weeks.json", "next_plan.json", "baseline.json"]:
@@ -46,6 +47,10 @@ def test_mock_full_flow_and_saved_files(journey):
     assert not list((root / "exercises").rglob("solution_*.py"))
     assert store.load_json(journey, "path_entry.json")["marker"] == "●"
     assert [week["week"] for week in store.load_json(journey, "next_plan.json")["weeks"]] == [3, 4]
+    assert store.load_json(journey, "plan_v2.json")["source_reports"] == {
+        "footprint": "footprint_c1.json", "research": "research_c1.json"}
+    assert store.load_json(journey, "next_plan.json")["source_reports"] == {
+        "footprint": "footprint_c2.json", "research": "research_c2.json"}
     baseline = store.load_json(journey, "baseline.json")
     assert baseline["revised_plan"]["version"] == 2
     assert len(baseline["self_review"]) == 2
@@ -202,13 +207,20 @@ def test_prompts_name_each_received_file_and_keep_web_question_only(journey, mon
     assert all(name in week2[1] for name in ("tasks_week1.json", "results_week1.json", "week1_facts.json"))
 
 
-def test_wrapup_refreshes_footprint_and_uses_guide_for_next_path(journey):
+def test_wrapup_versions_footprint_and_uses_guide_for_next_path(journey):
     _prepare(journey)
+    old_footprint = store.load_json(journey, "footprint.json")
+    old_research = store.load_json(journey, "research.json")
     store.save_json(journey, "confirmed_plan.json", store.load_json(journey, "plan_v2.json"))
     pipeline.tasks(journey)
     store.save_json(journey, "diary.json", [{"date": "2026-11-20", "note": "코드 연습"}])
     pipeline.run_demo_weeks(journey)
     root = store.journey_dir(journey)
+    assert store.load_json(journey, "footprint.json") == old_footprint
+    assert store.load_json(journey, "footprint_c1.json") == old_footprint
+    assert store.load_json(journey, "research_c1.json") == old_research
+    assert store.load_json(journey, "research_c2.json") == old_research
+    assert len(store.load_json(journey, "footprint_c2.json")["items"]) == 3
     assert "F3" in store.load_json(journey, "next_plan.json")["weeks"][0]["items"][0]["evidence_refs"]
     footprints = [json.loads(path.read_text(encoding="utf-8")) for path in (root / "runs").rglob("footprint.manifest.json")]
     assert any("results_week1.json" in row["files"] and "results_week2.json" in row["files"]
@@ -223,6 +235,8 @@ def test_next_plan_uses_agent_output_for_other_goal(journey, monkeypatch):
     _prepare(journey)
     store.save_json(journey, "confirmed_plan.json", {"version": 2, "goal": "기타 배우기", "weeks": []})
     store.save_json(journey, "next_two_weeks.json", {"completed_tasks": 0, "passed_tests": 0})
+    store.save_json(journey, "footprint_c2.json", store.load_json(journey, "footprint.json"))
+    store.save_json(journey, "research_c2.json", store.load_json(journey, "research.json"))
     guitar = {"version": 1, "goal": "기타 코드 익히기", "weeks": [{"week": 3, "items": [
         {"id": "g1", "content": "첫 코드 연습", "evidence_refs": ["F1"]},
         {"id": "bad", "content": "근거 없는 항목", "evidence_refs": ["R99"]}]}]}
@@ -232,6 +246,58 @@ def test_next_plan_uses_agent_output_for_other_goal(journey, monkeypatch):
     assert saved["goal"] == "기타 코드 익히기"
     assert [item["id"] for item in saved["weeks"][0]["items"]] == ["g1"]
     assert store.load_json(journey, "validation/next_plan.json")["discarded_count"] == 1
+
+
+def test_previous_plan_evidence_survives_new_cycle_and_wrapup_rerun(journey, monkeypatch):
+    _prepare(journey)
+    original = store.load_json(journey, "footprint.json")
+    store.save_json(journey, "confirmed_plan.json", store.load_json(journey, "plan_v2.json"))
+    pipeline.tasks(journey)
+    pipeline.fill_demo_results(journey, 1)
+    pipeline.weekly(journey)
+    pipeline.fill_demo_results(journey, 2)
+    real_invoke = pipeline._invoke
+
+    def changed_footprint(*args, **kwargs):
+        if args[1] == "footprint" and "next_two_weeks.json" in args[2]:
+            changed = json.loads(json.dumps(mock_data.FOOTPRINT, ensure_ascii=False))
+            changed["items"][1]["content"] = "새 사이클의 다른 F2 내용"
+            changed["items"].append({"number": 3, "content": "2주 결과", "evidence_dates": ["2026-11-20"]})
+            return changed, []
+        return real_invoke(*args, **kwargs)
+
+    monkeypatch.setattr(pipeline, "_invoke", changed_footprint)
+    pipeline.wrapup(journey)
+    previous_plan = store.load_json(journey, "plan_v2.json", Plan)
+    practical = store.load_json(journey, "red_pen_practical.json", RedPenReport)
+    next_plan = store.load_json(journey, "next_plan.json", Plan)
+    assert pipeline.resolve_plan_evidence(journey, previous_plan, "F2")["content"] == original["items"][1]["content"]
+    assert pipeline.resolve_evidence(journey, practical, "F2")["content"] == original["items"][1]["content"]
+    assert store.load_json(journey, "footprint_c2.json")["items"][1]["content"] == "새 사이클의 다른 F2 내용"
+    assert previous_plan.source_reports["footprint"] == "footprint_c1.json"
+    assert next_plan.source_reports["footprint"] == "footprint_c2.json"
+    with pytest.raises(RuntimeError, match="덮어쓸 수 없습니다"):
+        pipeline.footprint(journey, cycle=2)
+    pipeline.wrapup(journey)
+    assert store.load_json(journey, "footprint.json") == original
+    assert len(store.load_json(journey, "path_history.json")) == 1
+
+
+def test_all_skipped_or_partly_skipped_tests_are_incomplete(tmp_path):
+    task = Task("skip", 1, "월요일", "test", "test", "pytest", "exercise_01.py", "test_exercise_01.py")
+    source = tmp_path / task.practice_file
+    source.write_text("def answer():\n    return 1\n", encoding="utf-8")
+    test_file = tmp_path / task.test_file
+    test_file.write_text("import pytest\n\n@pytest.mark.skip\ndef test_skipped():\n    assert True\n", encoding="utf-8")
+    skipped = grade(task, source, tmp_path)
+    assert skipped.completed is False
+    assert skipped.observed_value == "0/1"
+    assert skipped.skipped_count == 1
+    test_file.write_text("import pytest\nfrom exercise_01 import answer\n\ndef test_passed():\n    assert answer() == 1\n\n@pytest.mark.skip\ndef test_skipped():\n    assert True\n", encoding="utf-8")
+    mixed = grade(task, source, tmp_path)
+    assert mixed.completed is False
+    assert mixed.observed_value == "1/2"
+    assert mixed.skipped_count == 1
 
 
 def test_grading_uses_xml_counts_and_does_not_expose_secret(tmp_path, monkeypatch):
