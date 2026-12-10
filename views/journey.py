@@ -11,6 +11,7 @@ from giljabi.grading import grade_and_record
 from giljabi.schemas import Plan, RedPenReport, TaskSheet
 from giljabi.store import journey_dir, load_json, save_json
 from giljabi import ui
+from views import style
 
 ADJUSTMENT_ICONS = {"재도전": "🔁", "당기기": "⏩", "분량 줄이기": "🪶"}
 
@@ -34,12 +35,8 @@ def _launch(journey: str, name: str, *, background: bool = False) -> None:
         _jump()
 
 
-def _privacy() -> None:
-    st.info("개인정보: Claude Code 엔진을 쓰면 입력한 기록이 Anthropic으로, Codex를 맡긴 에이전트의 입력은 OpenAI로 전송됩니다. 웹 검색에는 내가 승인한 익명 질문만 보냅니다. 과제를 만들 때 AI가 쓴 테스트와 참고 정답을 검증하려고 내 컴퓨터에서 즉시 실행합니다. 코드 과제 채점 때도 AI가 만든 pytest 테스트를 실행합니다. 연습파일과 테스트 파일은 열어볼 수 있지만 생성 시 검증은 먼저 실행됩니다. 최소 환경변수와 60초 제한이 적용되며 운영체제 수준 격리는 없습니다.")
-
-
 def _difference() -> None:
-    with st.expander("웹 챗봇과 다른 점", expanded=True):
+    with st.expander("웹 챗봇과 무엇이 다른가요?"):
         st.table([
             {"": "이어 가기", "웹 챗봇": "상황을 다시 설명", "길잡이": "기록과 과제 결과로 다음 계획 조정"},
             {"": "확인", "웹 챗봇": "자기 보고", "길잡이": "제출 개수와 실제 pytest 결과"},
@@ -50,8 +47,8 @@ def _difference() -> None:
 
 
 def _home() -> None:
-    st.header("새 여정")
-    st.caption("처음 질문은 모두 건너뛸 수 있습니다.")
+    st.header("새 여정 시작")
+    st.caption("목표만 적으면 됩니다. 처음 질문은 모두 건너뛸 수 있습니다.")
     engine = st.selectbox("엔진", ENGINES, index=0, help="mock은 예시 데이터로 비용 없이 작동합니다.")
     lineup: dict[str, str] = {}
     if engine == "claude-code+codex":
@@ -80,6 +77,7 @@ def _home() -> None:
             if st.button(f"{record['goal']} · {journey}", key=f"open_{journey}"):
                 st.session_state.journey = journey
                 _jump()
+    _difference()
 
 
 def _progress(journey: str, next_stage: str | None = None) -> None:
@@ -193,7 +191,7 @@ def _plan(journey: str, *, cycle: int = 1) -> None:
         st.subheader("수정안 v2")
         _plan_items(journey, v2)
     st.caption("계획 확정 뒤 과제를 만들 때 AI 생성 테스트와 참고 정답이 내 컴퓨터에서 먼저 실행되어 검증됩니다.")
-    if st.button("이대로 시작" if cycle == 1 else "다음 2주 계획 확정"):
+    if st.button("이대로 시작" if cycle == 1 else "다음 2주 계획 확정", type="primary"):
         ui.confirm_plan(journey, cycle=cycle)
         if cycle == 1:
             _launch(journey, "tasks")
@@ -217,7 +215,7 @@ def _plan(journey: str, *, cycle: int = 1) -> None:
 
 
 def _permissions(journey: str) -> None:
-    with st.expander("에이전트 권한표 · 실제 실행 매니페스트", expanded=True):
+    with st.expander("에이전트 권한표 · 누가 무엇을 받았나"):
         rows = ui.manifest_rows(journey)
         if rows:
             st.table(rows)
@@ -321,11 +319,11 @@ def _tasks(journey: str, week: int) -> None:
             _task(journey, week, task, results.get(task.id))
     _condition(journey)
     if week == 1:
-        if st.button("주간 결과 → 다음 주 과제 생성"):
+        if st.button("주간 결과 → 다음 주 과제 생성", type="primary"):
             ui.ensure_results(journey, 1)
             _launch(journey, "weekly")
     else:
-        if st.button("2주 결산 → 걸어온 길"):
+        if st.button("2주 결산 → 걸어온 길", type="primary"):
             ui.ensure_results(journey, 2)
             _launch(journey, "wrapup")
 
@@ -344,12 +342,12 @@ def _history(journey: str) -> None:
         _plan_items(journey, load_json(journey, "next_plan.json", Plan))
         if ui.exists(journey, "confirmed_plan_c2.json"):
             st.success("다음 2주 계획을 확정했습니다.")
-        elif not ui.exists(journey, "cycle_state.json") and st.button("다음 2주 시작"):
+        elif not ui.exists(journey, "cycle_state.json") and st.button("다음 2주 시작", type="primary"):
             save_json(journey, "cycle_state.json", {"cycle": 2})
             _jump()
     elif not ui.exists(journey, "confirmed_plan_c2.json"):
         st.warning("다음 2주 초안이 아직 없습니다.")
-        if st.button("다음 2주 초안 만들기"):
+        if st.button("다음 2주 초안 만들기", type="primary"):
             ready = all(ui.exists(journey, name) for name in
                         ("next_two_weeks.json", "footprint_c2.json", "research_c2.json"))
             _launch(journey, "next_plan" if ready else "wrapup")
@@ -366,7 +364,7 @@ def _comparison(journey: str) -> None:
     st.header("비교 모드 · 같은 입력")
     st.caption("처음 질문 답, 발자국보고서, 조사보고서를 단일 에이전트에도 주고 자기 검토 계획과 비교합니다.")
     if not ui.exists(journey, "baseline.json"):
-        if st.button("단일 에이전트 계획 만들기"):
+        if st.button("단일 에이전트 계획 만들기", type="primary"):
             _launch(journey, "baseline")
         return
     baseline = load_json(journey, "baseline.json")
@@ -393,9 +391,6 @@ def _comparison(journey: str) -> None:
 
 
 def render_app() -> None:
-    st.title("🧭 길잡이")
-    _privacy()
-    _difference()
     switch_to = st.session_state.pop("switch_to", None)
     if switch_to:
         st.session_state["journey_selection"] = switch_to
@@ -426,9 +421,10 @@ def render_app() -> None:
                     st.session_state.switch_to = practice
                     _jump()
     if not journey:
+        style.hero()
         _home()
         return
-    st.caption(f"현재 여정: {load_json(journey, 'record.json')['goal']}")
+    style.hero(load_json(journey, "record.json")["goal"])
     _permissions(journey)
     status = ui.stage_status(journey)
     if status and status.get("state") == "running":
