@@ -12,8 +12,8 @@ from .conditions import NEGATIVE_MOODS, WEEKDAYS_KO
 from .engine import CodexAgent, agent_engine, make_llm
 from .isolation import prepare_run
 from .jobs import register_stage
-from .schemas import (FootprintReport, Plan, PlanItem, RedPenReport, ResearchReport,
-                      TaskSheet, TaskResult, WeekSummary, PathEntry)
+from .schemas import (ADJUSTMENT_STRATEGIES, Adjustment, FootprintReport, Plan, PlanItem,
+                      RedPenReport, ResearchReport, TaskSheet, TaskResult, WeekSummary, PathEntry)
 from .store import journey_dir, load_json, save_json
 
 Progress = Callable[[str], None]
@@ -356,7 +356,9 @@ def _task_fallback(week: int) -> dict:
                  for task in sheet["tasks"] for name, content in zip(
                      (task["practice_file"], task["test_file"]), mock_data.EXERCISES[task["id"]])]
     else:
-        sheet = {"week": week, "tasks": [{"id": "t4", "week": week, "day": "일요일", "work": "MNIST 실행 결과 세 줄 정리", "criterion_type": "text", "criterion_value": 3}]}
+        sheet = {"week": week, "tasks": [{"id": "t4", "week": week, "day": "일요일", "work": "MNIST 실행 결과 세 줄 정리", "criterion_type": "text", "criterion_value": 3}],
+                 "adjustments": [{"task_id": "t4", "strategy": "분량 줄이기", "based_on": "월요일",
+                                  "reason": "월요일 컨디션이 두 번 나빠 월요일 과제를 빼고 일요일 세 줄 정리 하나로 줄였다."}]}
         files = []
     solutions = [{"task_id": task["id"], "content": mock_data.ANSWER[task["id"]]}
                  for task in sheet["tasks"] if task["criterion_type"] == "test"]
@@ -385,7 +387,35 @@ def _normalize_task_ids(raw: dict) -> dict:
     for solution in result.get("solutions", []):
         if isinstance(solution, dict) and solution.get("task_id") in remapped:
             solution["task_id"] = remapped[solution["task_id"]]
+    for adjustment in result["sheet"].get("adjustments") or []:
+        if isinstance(adjustment, dict) and adjustment.get("task_id") in remapped:
+            adjustment["task_id"] = remapped[adjustment["task_id"]]
     return result
+
+
+def _validate_adjustments(raw: Any, task_ids: set[str], facts: dict | None) -> tuple[list[Adjustment], list[dict]]:
+    """Keep only adjustments whose `based_on` is a fact the code computed from last week."""
+    if not facts:
+        return [], [{"adjustment": item, "reason": "지난주 사실이 없는 주의 조정"} for item in raw or []]
+    allowed = {"재도전": set(facts.get("incomplete_task_ids", [])),
+               "당기기": set(facts.get("not_submitted_ids", [])),
+               "분량 줄이기": set(facts.get("frequently_broken_days", []))}
+    kept: list[Adjustment] = []
+    reasons: list[dict] = []
+    for item in raw if isinstance(raw, list) else []:
+        if not isinstance(item, dict) or item.get("strategy") not in ADJUSTMENT_STRATEGIES:
+            reason = "알 수 없는 조정 전략"
+        elif item.get("task_id") not in task_ids:
+            reason = "이번 주에 없는 과제"
+        elif item.get("based_on") not in allowed[item["strategy"]]:
+            reason = "지난주 사실에 없는 근거"
+        elif not isinstance(item.get("reason"), str) or not item["reason"].strip():
+            reason = "조정 이유 없음"
+        else:
+            kept.append(Adjustment.from_dict(item))
+            continue
+        reasons.append({"adjustment": item, "reason": reason})
+    return kept, reasons
 
 
 def _author_tasks(journey: str, week: int, previous: str | None = None) -> None:
@@ -401,12 +431,14 @@ def _author_tasks(journey: str, week: int, previous: str | None = None) -> None:
               "files": {"type": "array", "items": code_item},
               "solutions": {"type": "array", "items": solution_item}},
               "required": ["sheet", "files", "solutions"]}
+    facts = load_json(journey, previous) if previous else None
     history = []
     for attempt in (1, 2):
         raw, _ = _invoke(journey, "task_author", files, schema, fallback,
                          user=f"{week}주차 과제. 지난주 결과의 사실만 반영하라. 재출제 시도 {attempt}/2.",
                          private_fields=("solutions",))
         raw = _normalize_task_ids(raw)
+        raw_adjustments = raw["sheet"].pop("adjustments", None) or []
         sheet = TaskSheet.from_dict(raw["sheet"])
         if sheet.week != week or any(task.week != week for task in sheet.tasks):
             raise ValueError("Task week mismatch")
@@ -426,6 +458,8 @@ def _author_tasks(journey: str, week: int, previous: str | None = None) -> None:
         valid_sheet = TaskSheet(week, [task for task in TaskSheet.from_dict(raw["sheet"]).tasks
                                       if task.id not in bad_ids])
         _validate_and_save_exercises(journey, week, valid_sheet, clean)
+    sheet.adjustments, dropped = _validate_adjustments(raw_adjustments, {task.id for task in sheet.tasks}, facts)
+    history.extend(dropped)
     _discard(journey, f"tasks_week{week}", history)
     save_json(journey, f"tasks_week{week}.json", sheet)
 

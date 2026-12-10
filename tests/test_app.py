@@ -143,3 +143,24 @@ def test_failed_stage_visible_on_tasks_and_history(tmp_path, monkeypatch):
     assert any("next_plan 단계 실패" in error.value for error in app.error)
     _button(app, "단계 다시 시도")
     _button(app, "다음 2주 초안 만들기")
+
+
+def test_week2_screen_shows_checked_adjustments(tmp_path, monkeypatch):
+    from giljabi import pipeline
+    from giljabi.store import save_json
+
+    monkeypatch.setenv("GILJABI_DATA", str(tmp_path))
+    journey = ui.new_journey("PyTorch 기초", {}, "mock")
+    pipeline.footprint(journey)
+    save_json(journey, "approved_questions.json", mock_data.FOOTPRINT["anonymous_question_draft"])
+    pipeline.research(journey)
+    pipeline.plan(journey)
+    save_json(journey, "confirmed_plan.json", load_json(journey, "plan_v2.json"))
+    pipeline.tasks(journey)
+    pipeline.fill_demo_results(journey, 1)
+    pipeline.weekly(journey)
+    app = AppTest.from_file("app.py", default_timeout=30).run()
+    _widget(app.selectbox, "journey_selection").set_value(journey).run()
+    _assert_clean(app)
+    assert any("2주차 과제" in heading.value for heading in app.header)
+    assert any("분량 줄이기" in box.value and "월요일" in box.value for box in app.info)

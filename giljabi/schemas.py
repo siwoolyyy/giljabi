@@ -215,10 +215,23 @@ class Task(Contract):
     test_file: str | None = None
 
 
+ADJUSTMENT_STRATEGIES = ("재도전", "당기기", "분량 줄이기")
+
+
+@dataclass
+class Adjustment(Contract):
+    """Why a task changed; `based_on` must be a fact computed from last week's results."""
+    task_id: str
+    strategy: Literal["재도전", "당기기", "분량 줄이기"]
+    based_on: str
+    reason: str
+
+
 @dataclass
 class TaskSheet(Contract):
     week: int
     tasks: list[Task]
+    adjustments: list[Adjustment] = field(default_factory=list)
 
 
 @dataclass

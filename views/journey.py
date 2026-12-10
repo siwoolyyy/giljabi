@@ -12,6 +12,8 @@ from giljabi.schemas import Plan, RedPenReport, TaskSheet
 from giljabi.store import journey_dir, load_json, save_json
 from giljabi import ui
 
+ADJUSTMENT_ICONS = {"재도전": "🔁", "당기기": "⏩", "분량 줄이기": "🪶"}
+
 
 QUESTIONS = (
     "평일에 쓸 수 있는 시간은?", "주말에 비는 시간은?", "머리가 맑은 시간대는?",
@@ -297,13 +299,21 @@ def _condition(journey: str) -> None:
 
 def _tasks(journey: str, week: int) -> None:
     st.header(f"{week}주차 과제")
+    sheet = load_json(journey, f"tasks_week{week}.json", TaskSheet)
     if week == 2 and ui.exists(journey, "week1_summary.json"):
         summary = load_json(journey, "week1_summary.json")
         with st.expander("1주차 결과와 조정", expanded=True):
             st.write(f"완료 과제 {summary['completed_count']}개 · 통과 테스트 {summary['passed_test_count']}개")
+            st.caption("코드가 계산한 1주차 사실")
             for note in summary["adjustment_notes"]:
                 st.write("- " + note)
-    sheet = load_json(journey, f"tasks_week{week}.json", TaskSheet)
+            st.caption("과제 출제자가 이 사실을 보고 바꾼 것 · 사실과 맞지 않는 조정은 코드가 지웠습니다")
+            if not sheet.adjustments:
+                st.write("- 조정 없음")
+            for change in sheet.adjustments:
+                source = change.based_on if change.strategy == "분량 줄이기" else f"1주차 {change.based_on}"
+                st.info(f"**{ADJUSTMENT_ICONS[change.strategy]} {change.strategy}** · "
+                        f"이번 주 {change.task_id} ← {source}  \n{change.reason}")
     results = ({x["task_id"]: x for x in load_json(journey, f"results_week{week}.json")}
                if ui.exists(journey, f"results_week{week}.json") else {})
     for task in sheet.tasks:
@@ -369,10 +379,17 @@ def _comparison(journey: str) -> None:
     with col2:
         st.subheader("길잡이 · 독립 검토 v2")
         _plan_items(journey, load_json(journey, "plan_v2.json", Plan))
+    pens = [pen for name in ("red_pen_practical.json", "red_pen_experience.json")
+            for pen in load_json(journey, name, RedPenReport).items]
+    guide = load_json(journey, "plan_v2.json", Plan)
+    st.subheader("숫자로 보기")
+    st.caption("모두 저장된 파일에서 코드가 센 값입니다.")
+    st.table(ui.comparison_rows(baseline, guide, pens))
     st.subheader("검토자가 잡았는데 단일 에이전트가 놓친 것")
-    for name in ("red_pen_practical.json", "red_pen_experience.json"):
-        for pen in load_json(journey, name, RedPenReport).items:
-            st.checkbox(f"{pen.id} · {pen.criticism}", key=f"compare_{journey}_{pen.id}")
+    st.caption("단일 에이전트 계획에 이 문제가 그대로 남아 있으면 체크하세요.")
+    missed = sum(st.checkbox(f"{pen.id} · {pen.criticism}", key=f"compare_{journey}_{pen.id}") for pen in pens)
+    if pens:
+        st.metric("단일 에이전트가 놓친 지적", f"{missed} / {len(pens)}")
 
 
 def render_app() -> None:

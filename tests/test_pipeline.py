@@ -361,3 +361,49 @@ def test_mixed_engine_routes_agents_and_marks_codex_unrestricted(journey, monkey
         assert manifest["restricted"] is (manifest["engine"] != "codex")
         if manifest["engine"] == "codex":
             assert manifest["tools"] == ["Codex read-only sandbox"]
+
+
+def test_week2_adjustments_kept_only_when_backed_by_week1_facts(journey):
+    _prepare(journey)
+    store.save_json(journey, "confirmed_plan.json", store.load_json(journey, "plan_v2.json"))
+    pipeline.tasks(journey)
+    assert store.load_json(journey, "tasks_week1.json", TaskSheet).adjustments == []
+    pipeline.run_demo_weeks(journey)
+    facts = store.load_json(journey, "week1_facts.json")
+    assert facts["frequently_broken_days"] == ["월요일"]
+    [kept] = store.load_json(journey, "tasks_week2.json", TaskSheet).adjustments
+    assert (kept.task_id, kept.strategy, kept.based_on) == ("t4", "분량 줄이기", "월요일")
+
+
+def test_validate_adjustments_drops_unbacked_changes():
+    facts = {"incomplete_task_ids": ["t2", "t3"], "not_submitted_ids": ["t3"],
+             "frequently_broken_days": ["수요일"]}
+    raw = [
+        {"task_id": "t5", "strategy": "재도전", "based_on": "t2", "reason": "shape 다시"},
+        {"task_id": "t6", "strategy": "당기기", "based_on": "t3", "reason": "못 낸 과제"},
+        {"task_id": "t5", "strategy": "분량 줄이기", "based_on": "수요일", "reason": "수요일 축소"},
+        {"task_id": "t5", "strategy": "재도전", "based_on": "t1", "reason": "통과한 과제"},
+        {"task_id": "t5", "strategy": "당기기", "based_on": "t2", "reason": "제출은 했음"},
+        {"task_id": "t5", "strategy": "분량 줄이기", "based_on": "금요일", "reason": "근거 없음"},
+        {"task_id": "t9", "strategy": "재도전", "based_on": "t2", "reason": "없는 과제"},
+        {"task_id": "t5", "strategy": "휴식", "based_on": "t2", "reason": "없는 전략"},
+        {"task_id": "t5", "strategy": "재도전", "based_on": "t2", "reason": " "},
+    ]
+    kept, dropped = pipeline._validate_adjustments(raw, {"t5", "t6"}, facts)
+    assert [(a.task_id, a.strategy) for a in kept] == [("t5", "재도전"), ("t6", "당기기"), ("t5", "분량 줄이기")]
+    assert [d["reason"] for d in dropped] == ["지난주 사실에 없는 근거"] * 3 + [
+        "이번 주에 없는 과제", "알 수 없는 조정 전략", "조정 이유 없음"]
+    assert pipeline._validate_adjustments(raw[:1], {"t5"}, None)[0] == []
+
+
+def test_comparison_rows_count_only_saved_facts():
+    from giljabi import ui
+    from giljabi.schemas import RedPen
+    guide = Plan.from_dict(mock_data.V2)
+    pens = [RedPen("P1", "현실 검토자", "a1", "시간 부족", ["F1"])]
+    baseline = dict(mock_data.BASELINE, self_review=["F2를 보면 수학이 문제", "너무 많다"])
+    rows = {row["비교"]: (row["단일 에이전트"], row["길잡이"]) for row in ui.comparison_rows(baseline, guide, pens)}
+    assert rows["검토 지적 수"] == ("2", "1")
+    assert rows["근거 번호가 붙은 지적"] == ("1", "1")
+    assert rows["계획 항목 수"][0] == "2"
+    assert rows["어떤 지적을 반영했는지 표시된 항목"][0] == "0"

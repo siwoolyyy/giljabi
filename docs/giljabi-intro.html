@@ -163,9 +163,9 @@
           <article class="verification"><div class="number">01 / 정보 분리</div><h3>에이전트가 받은 것만 보는가</h3><dl><dt>방법</dt><dd>에이전트마다 새 격리 폴더를 만들고 허용한 파일만 복사합니다. 실행마다 받은 파일·도구·웹 여부를 매니페스트로 남깁니다.</dd><dt>결과</dt><dd>조사자(앞서 다녀온 이)는 빈 파일 목록과 <code>WebSearch, WebFetch, Write</code>만, 나머지는 <code>Read, Write</code>만 받는 것을 확인했습니다.</dd><dt>근거</dt><dd><code>giljabi/isolation.py</code> · <code>runs/&lt;시각&gt;/&lt;에이전트&gt;.manifest.json</code> · <code>tests/test_pipeline.py</code></dd></dl></article>
           <article class="verification"><div class="number">02 / 근거 번호</div><h3>지어낸 근거를 걸러내는가</h3><dl><dt>방법</dt><dd>실제로 연 URL 목록 밖의 조사 항목, 없는 F/R 번호를 단 계획 항목, 4번째 이후 빨간펜을 코드가 제거하도록 했습니다.</dd><dt>결과</dt><dd>연 적 없는 URL, 근거 없는 빨간펜, 상한을 넘은 빨간펜이 삭제되고 제거 사유가 <code>validation/</code>에 남는 것을 확인했습니다.</dd><dt>근거</dt><dd><code>giljabi/pipeline.py</code> · 커밋 <code>7623a89</code>, <code>476aa29</code></dd></dl></article>
           <article class="verification"><div class="number">03 / 사실 기반 채점</div><h3>과제 완료를 AI가 판정하지 않는가</h3><dl><dt>방법</dt><dd>제출 코드에 별도 pytest 프로세스를 최소 환경변수·60초 제한으로 돌리고, 로그 문자열이 아닌 <code>--junitxml</code> 결과로 통과 수를 셉니다.</dd><dt>결과</dt><dd>정답 제출은 <code>1/1</code> 통과, 빈칸은 <code>0/1</code>. 테스트가 전부 건너뛰어지면 <strong>미완료(건너뜀)</strong>으로 표시합니다.</dd><dt>근거</dt><dd><code>giljabi/grading.py</code> · 커밋 <code>dbed827</code></dd></dl></article>
-          <article class="verification"><div class="number">04 / 전체 흐름</div><h3>여정이 끝까지 이어지는가</h3><dl><dt>방법</dt><dd>mock 엔진으로 새 여정 → 질문 승인 → 빨간펜 → 계획 확정 → 채점 → 결산 → 다음 2주 시작까지 AppTest와 실제 백그라운드 프로세스로 돌렸습니다.</dd><dt>결과</dt><dd>현재 자동 테스트 총 <strong>47개 통과</strong> (<code>114.96s</code>).</dd><dt>근거</dt><dd><code>tests/</code> · 2026.11.13 실행 결과 <code>47 passed</code></dd></dl></article>
+          <article class="verification"><div class="number">04 / 전체 흐름</div><h3>여정이 끝까지 이어지는가</h3><dl><dt>방법</dt><dd>mock 엔진으로 새 여정 → 질문 승인 → 빨간펜 → 계획 확정 → 채점 → 결산 → 다음 2주 시작까지 AppTest와 실제 백그라운드 프로세스로 돌렸습니다.</dd><dt>결과</dt><dd>현재 자동 테스트 총 <strong>56개 통과</strong> (<code>124.86s</code>).</dd><dt>근거</dt><dd><code>tests/</code> · 2026.12.10 실행 결과 <code>56 passed</code></dd></dl></article>
         </div>
-        <p class="source-note">자동 테스트는 mock 엔진과 가짜 subprocess로 실행했습니다. 로그인된 Claude Code CLI로 수 분간 도는 실제 여정과 실제 웹 페이지 내용은 아직 직접 확인하지 않았습니다.</p>
+        <p class="source-note">자동 테스트는 mock 엔진과 가짜 subprocess로 실행했습니다. 로그인된 Claude Code·Codex CLI로 수 분간 도는 실제 여정과 실제 웹 페이지 내용은 아직 직접 확인하지 않았습니다.</p>
       </div>
     </section>
 
@@ -177,6 +177,7 @@
           <div class="timeline-item"><div class="timeline-num">02</div><div><h3>주요 요청 · 에이전트 파이프라인과 Streamlit 화면</h3><p>발자국 → 조사 → 계획 v1 → 빨간펜 → v2 → 과제 → 주간 조정 → 결산 단계와, 질문 승인·계획 검토·과제 제출·걸어온 길 화면을 구현하도록 요청했습니다.</p><p class="detail">확인: 커밋 <code>7623a89</code>, <code>e7801ac</code>, <code>952ab04</code>와 mock 전체 흐름 AppTest.</p></div></div>
           <div class="timeline-item"><div class="timeline-num">03</div><div><h3>리뷰에서 확인하고 고친 점 · 결산에 박힌 고정 문구</h3><p>결산 단계가 목표와 상관없이 MNIST 문구와 임의 근거를 복사하고 있었습니다. 결산 사실을 발자국에 합친 뒤 길잡이 에이전트가 초안을 내고, 실제 근거 번호가 없는 항목은 지우도록 바꿨습니다.</p><p class="detail">복구 근거: 커밋 <code>476aa29</code> · 다른 목표로 돌린 회귀 테스트에서 R99 항목 삭제 확인.</p></div></div>
           <div class="timeline-item"><div class="timeline-num">04</div><div><h3>막힌 곳과 복구 · 백그라운드 단계가 실행되지 않음</h3><p><code>python -m giljabi.jobs</code>로 띄운 자식 프로세스가 단계 등록 목록을 찾지 못했습니다. 정식 모듈의 레지스트리를 쓰도록 고치고, 죽은 작업은 화면에 중단 오류와 재시도 버튼으로 표시하게 했습니다.</p><p class="detail">재확인: 실제 자식 프로세스에서 <code>done</code>과 보고서 파일 생성 확인 · 자동 테스트 47개 통과.</p></div></div>
+          <div class="timeline-item"><div class="timeline-num">05</div><div><h3>주요 요청 · Codex 혼합과 조정 이유 기록</h3><p>길잡이·과제 출제자를 Codex에 맡길 수 있게 하되, 읽기 범위를 작업 폴더로 제한할 수 없는 Codex에는 정보 분리가 필요한 네 에이전트를 맡기지 않았습니다. 과제 출제자가 2주차 과제를 바꿀 때는 재도전·당기기·분량 줄이기 중 무엇을 왜 바꿨는지 적게 하고, 지난주 사실과 맞지 않는 조정은 코드가 지우도록 했습니다.</p><p class="detail">확인: 커밋 <code>6d007c7</code>, <code>12a8ec1</code> · 실제 Codex 호출로 계획 스키마 응답 확인 · 조정 검증 회귀 테스트.</p></div></div>
         </div>
       </div>
     </section>
@@ -185,8 +186,8 @@
       <div class="wrap">
         <div class="section-head"><p class="eyebrow">NEXT</p><h2 id="plan-title">다음 계획</h2><p>mock에서 확인한 구조를 실제 엔진과 실제 사용으로 검증하겠습니다.</p></div>
         <div class="plan-grid">
-          <div class="plan"><div class="label">01 / 실제 엔진</div><h3>Claude Code로 실제 여정</h3><p>로그인된 Claude Code CLI로 처음부터 결산까지 돌려, 도구 제한과 웹 URL 검증이 실제 출력에서도 동작하는지 확인하겠습니다.</p></div>
-          <div class="plan"><div class="label">02 / 가설 검증</div><h3>비교 모드로 효과 확인</h3><p>같은 입력을 받은 단일 에이전트 계획과 길잡이 v2를 나란히 놓고, 독립 검토자가 실제로 다른 문제를 잡는지 사람이 직접 비교하겠습니다.</p></div>
+          <div class="plan"><div class="label">01 / 실제 엔진</div><h3>Claude Code·Codex로 실제 여정</h3><p>로그인된 Claude Code·Codex CLI로 처음부터 결산까지 돌려, 도구 제한과 웹 URL 검증이 실제 출력에서도 동작하는지 확인하겠습니다.</p></div>
+          <div class="plan"><div class="label">02 / 가설 검증</div><h3>비교 모드로 효과 확인</h3><p>같은 입력을 받은 단일 에이전트 계획과 길잡이 v2를 나란히 놓고, 독립 검토자가 실제로 다른 문제를 잡는지 숫자 표와 사람의 체크로 비교하겠습니다.</p></div>
           <div class="plan"><div class="label">03 / 안전</div><h3>코드 실행 격리 강화</h3><p>AI가 만든 테스트는 지금 최소 환경과 60초 제한으로만 실행합니다. 운영체제 수준의 격리 방법을 찾아 적용하겠습니다.</p></div>
         </div>
       </div>

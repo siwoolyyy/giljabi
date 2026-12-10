@@ -132,3 +132,30 @@ def save_submission(journey: str, week: int, task_id: str, filename: str, conten
 def ensure_results(journey: str, week: int) -> None:
     if not exists(journey, f"results_week{week}.json"):
         save_json(journey, f"results_week{week}.json", [])
+
+
+# No \b: Korean particles ("F2를") are word characters, so \b would miss them.
+_REF = re.compile(r"(?<![A-Za-z0-9])[FR][1-9][0-9]*(?![0-9])")
+
+
+def _plan_refs(plan: Plan, prefix: str) -> int:
+    return len({ref for week in plan.weeks for item in week.items
+                for ref in item.evidence_refs if ref.startswith(prefix)})
+
+
+def comparison_rows(baseline: dict, guide: Plan, pens: list) -> list[dict]:
+    """Fact-only comparison between the single agent and the separated reviewers."""
+    single = Plan.from_dict(baseline["revised_plan"])
+    notes = [note for note in baseline.get("self_review", []) if isinstance(note, str)]
+    items = lambda plan: [item for week in plan.weeks for item in week.items]
+    rows = [
+        ("계획 항목 수", len(items(single)), len(items(guide))),
+        ("근거로 쓴 내 기록(F) 수", _plan_refs(single, "F"), _plan_refs(guide, "F")),
+        ("근거로 쓴 조사 결과(R) 수", _plan_refs(single, "R"), _plan_refs(guide, "R")),
+        ("검토 지적 수", len(notes), len(pens)),
+        ("근거 번호가 붙은 지적", sum(bool(_REF.search(note)) for note in notes),
+         sum(bool(pen.evidence_refs) for pen in pens)),
+        ("어떤 지적을 반영했는지 표시된 항목", 0,
+         sum(bool(item.applied_red_pens) for item in items(guide))),
+    ]
+    return [{"비교": name, "단일 에이전트": str(left), "길잡이": str(right)} for name, left, right in rows]

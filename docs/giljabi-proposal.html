@@ -176,10 +176,10 @@
  <div class="grid cols-3">
   <div class="card"><div class="label">01 · 서비스 본체</div><h3>2주 계획과 이번 주 과제</h3><p>목표와 처음 질문 5개로 시작합니다. 내 기록 요약과 웹 조사를 바탕으로 2주 계획을 만들고, 이번 주 과제를 냅니다.</p></div>
   <div class="card"><div class="label">02 · 대표 기능</div><h3>서로 다른 근거의 빨간펜</h3><p>현실 검토자는 내 기록만, 경험 검토자는 조사 보고서만 보고 계획 v1에 최대 3개씩 빨간펜을 긋습니다. 이를 반영한 것이 v2입니다.</p></div>
-  <div class="card"><div class="label">03 · 에이전트다움</div><h3>결과로 다음 계획 조정</h3><p>코드 과제는 pytest를 실제로 돌려 판정합니다. 못 한 과제와 실패한 테스트를 코드가 세고, 그 사실로 다음 주 과제와 다음 2주 계획을 다시 짭니다.</p></div>
+  <div class="card"><div class="label">03 · 에이전트다움</div><h3>결과로 다음 계획 조정</h3><p>코드 과제는 pytest를 실제로 돌려 판정합니다. 못 한 과제와 실패한 테스트를 코드가 세고, 그 사실로 다음 주 과제와 다음 2주 계획을 다시 짭니다. 과제 출제자는 재도전·당기기·분량 줄이기 중 무엇을 왜 바꿨는지 적고, 지난주 사실과 맞지 않는 조정은 코드가 지웁니다.</p></div>
  </div>
  <div class="bar"><b>현재 범위</b> · 내 컴퓨터에서 도는 1인용 Streamlit 앱. 2주 사이클을 반복하며 걸어온 길(● 달성 · ◐ 절반 · ✕ 중단)을 남깁니다.</div>
- <p class="small">※ AI 엔진은 비용 없는 mock과 로그인된 Claude Code 중 선택합니다. Claude Code를 고르면 입력한 기록이 Anthropic으로 전송됩니다.</p>
+ <p class="small">※ AI 엔진은 비용 없는 mock, 로그인된 Claude Code, Claude Code + Codex 혼합 중 선택합니다. 입력한 기록은 Claude가 맡은 에이전트는 Anthropic으로, Codex가 맡은 에이전트는 OpenAI로 전송됩니다.</p>
  <div class="meta-line"><span>범위 제안</span><span>03 / 07</span></div>
 </section>
 
@@ -201,7 +201,7 @@
  <h2 class="accent">지금은 로컬 무료 시연, 실제 엔진은 선택해서 씁니다.</h2>
  <div class="grid cols-3">
   <div class="card"><div class="label">현재</div><h3>무료 프로토타입</h3><p class="metric">mock 모드 · 비용 0원</p><p>미리 정한 예시 응답으로 화면과 전체 흐름을 검증합니다. 결제 기능과 확정된 수익모델은 없습니다.</p></div>
-  <div class="card"><div class="label">선택 실행</div><h3>Claude Code 엔진</h3><p class="metric">로그인 필요 · 본인 사용량</p><p>설치하고 로그인한 Claude Code CLI를 사용합니다. 사용량은 사용자 본인의 Claude 계정에서 소모됩니다.</p></div>
+  <div class="card"><div class="label">선택 실행</div><h3>Claude Code · Codex 엔진</h3><p class="metric">로그인 필요 · 본인 사용량</p><p>설치하고 로그인한 Claude Code CLI를 쓰고, 원하면 길잡이·과제 출제자를 Codex CLI에 맡깁니다. 정보 분리가 필요한 네 에이전트는 항상 Claude가 맡습니다. 사용량은 본인 계정에서 소모됩니다.</p></div>
   <div class="card"><div class="label">데이터</div><h3>내 컴퓨터에 저장</h3><p class="metric">로컬 data/ 폴더</p><p>기록, 과제 결과, 걸어온 길이 로컬 JSON 파일로 남습니다. 서버나 계정 없이 동작합니다.</p></div>
  </div>
  <div class="bar">비용 관리: mock 모드로 흐름을 반복 검증하고, 실제 엔진은 계획 품질을 확인할 때만 선택적으로 사용합니다.</div>
@@ -222,9 +222,9 @@
  <div class="grid cols-3">
   <div class="card"><div class="label">근거 01</div><h3>정보 분리</h3><p>에이전트별로 받은 파일·도구·웹 여부를 기록. 조사자는 빈 파일 목록과 웹 도구만 받음.</p></div>
   <div class="card"><div class="label">근거 02</div><h3>근거 번호 검증</h3><p>실제로 열지 않은 URL, 없는 근거 번호, 4번째 빨간펜을 코드가 제거.</p></div>
-  <div class="card"><div class="label">근거 03</div><h3>실행 결과</h3><p>자동 테스트 47개 통과. mock 엔진으로 첫 사이클부터 다음 2주 시작까지 확인.</p></div>
+  <div class="card"><div class="label">근거 03</div><h3>실행 결과</h3><p>자동 테스트 56개 통과. mock 엔진으로 첫 사이클부터 다음 2주 시작까지 확인.</p></div>
  </div>
- <p class="small">※ 자동 테스트는 mock 엔진으로 실행했습니다. 실제 Claude Code로 처음부터 끝까지 돌린 여정은 아직 확인하지 않았습니다.</p>
+ <p class="small">※ 자동 테스트는 mock 엔진으로 실행했습니다. 실제 Claude Code·Codex로 처음부터 끝까지 돌린 여정은 아직 확인하지 않았습니다.</p>
  <div class="meta-line"><span>평가 방법</span><span>06 / 07</span></div>
 </section>
 
@@ -234,11 +234,11 @@
  <h2 class="accent">실제 엔진 검증과 실행 격리가 다음 과제입니다.</h2>
  <div class="grid cols-2">
   <div class="card"><div class="label">주요 위험과 대응</div><h3>속도 · 코드 실행 · 개인정보</h3><p>에이전트 응답 지연 → 별도 프로세스로 실행하고 진행 상태를 파일에 기록, 앱을 다시 열어도 이어 보기</p><p>AI가 만든 테스트 실행 → 최소 환경변수·60초 제한 · 개인정보 → 웹에는 사람이 승인한 익명 질문만</p></div>
-  <div class="card"><div class="label">확장 계획</div><h3>효과를 직접 확인하는 길잡이</h3><p>실제 Claude Code로 전체 여정을 돌려 도구 제한과 URL 검증이 실제 출력에서도 동작하는지 확인합니다.</p><p>비교 모드로 단일 에이전트 계획과 나란히 놓고, 검토자 분리가 실제로 다른 문제를 잡는지 검증합니다.</p></div>
+  <div class="card"><div class="label">확장 계획</div><h3>효과를 직접 확인하는 길잡이</h3><p>실제 Claude Code·Codex로 전체 여정을 돌려 도구 제한과 URL 검증이 실제 출력에서도 동작하는지 확인합니다.</p><p>비교 모드로 단일 에이전트 계획과 나란히 놓고, 검토자 분리가 실제로 다른 문제를 잡는지 검증합니다.</p></div>
  </div>
  <div class="timeline">
   <div class="step"><b>01 · 현재 검증</b><p>mock 전체 흐름·정보 분리·채점 자동 테스트</p></div>
-  <div class="step"><b>02 · 실제 엔진</b><p>Claude Code로 2주 사이클 실행</p></div>
+  <div class="step"><b>02 · 실제 엔진</b><p>Claude Code·Codex로 2주 사이클 실행</p></div>
   <div class="step"><b>03 · 가설 검증</b><p>비교 모드로 독립 검토 효과 확인</p></div>
   <div class="step"><b>04 · 안전</b><p>운영체제 수준의 코드 실행 격리</p></div>
  </div>
