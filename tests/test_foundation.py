@@ -330,6 +330,17 @@ def test_codex_rejects_shim_only(monkeypatch):
         engine.resolve_codex_executable()
 
 
+def test_codex_uses_native_exe_behind_npm_shim(monkeypatch, tmp_path):
+    shim = tmp_path / "codex.cmd"
+    shim.write_text("@echo off")
+    native = tmp_path / "node_modules" / "@openai" / "codex" / "vendor" / "x86_64-pc-windows-msvc" / "codex" / "codex.exe"
+    native.parent.mkdir(parents=True)
+    native.write_bytes(b"")
+    monkeypatch.setenv("PROCESSOR_ARCHITECTURE", "AMD64")
+    monkeypatch.setattr(engine.shutil, "which", lambda name: str(shim) if name == "codex" else None)
+    assert engine.resolve_codex_executable() == native.resolve()
+
+
 def test_mixed_lineup_keeps_isolated_agents_on_claude():
     settings = {"engine": "claude-code+codex", "lineup": {"guide": "codex", "task_author": "claude-code"}}
     assert engine.agent_engine(settings, "guide_v1") == "codex"

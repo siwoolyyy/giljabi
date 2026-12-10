@@ -180,11 +180,26 @@ def strict_schema(schema: Any) -> Any:
     return result
 
 
+def _npm_codex_native(shim: Path) -> Path | None:
+    """npm on Windows installs a codex.cmd shim; the real codex.exe sits under node_modules/@openai."""
+    package_root = shim.parent / "node_modules" / "@openai"
+    if not package_root.is_dir():
+        return None
+    natives = sorted(p for p in package_root.rglob("codex.exe") if p.is_file())
+    arm = os.environ.get("PROCESSOR_ARCHITECTURE", "").upper() == "ARM64"
+    preferred = [p for p in natives if ("aarch64" in str(p) or "arm64" in str(p)) == arm]
+    return (preferred or natives or [None])[0]
+
+
 def resolve_codex_executable() -> Path:
     found = shutil.which("codex")
     if found:
         path = Path(found)
-        if path.suffix.lower() not in {".cmd", ".bat", ".ps1"} and path.is_file():
+        if path.suffix.lower() in {".cmd", ".bat", ".ps1"}:
+            native = _npm_codex_native(path)
+            if native:
+                return native.resolve()
+        elif path.is_file():
             return path.resolve()
     native = shutil.which("codex.exe")
     if native and Path(native).is_file():
