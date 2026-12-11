@@ -164,3 +164,18 @@ def test_week2_screen_shows_checked_adjustments(tmp_path, monkeypatch):
     _assert_clean(app)
     assert any("2주차 과제" in heading.value for heading in app.header)
     assert any("분량 줄이기" in box.value and "월요일" in box.value for box in app.info)
+
+
+def test_password_gate_blocks_until_correct(tmp_path, monkeypatch):
+    monkeypatch.setenv("GILJABI_DATA", str(tmp_path))
+    monkeypatch.setenv("GILJABI_PASSWORD", "demo-1234")
+    app = AppTest.from_file("app.py", default_timeout=30).run()
+    _assert_clean(app)
+    assert not any(widget.label == "해보고 싶은 것" for widget in app.text_input)
+    _widget(app.text_input, "비밀번호").set_value("wrong")
+    _button(app, "들어가기").click().run()
+    assert any("맞지 않습니다" in error.value for error in app.error)
+    _widget(app.text_input, "비밀번호").set_value("demo-1234")
+    _button(app, "들어가기").click().run()
+    _assert_clean(app)
+    assert any(widget.label == "해보고 싶은 것" for widget in app.text_input)

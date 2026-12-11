@@ -120,7 +120,7 @@ def hero(goal: str | None = None) -> None:
         '<div class="gj-lead">계획은 AI가 짜고, 서로 다른 정보를 가진 검토자가 빨간펜을 긋고, '
         '실제 과제 결과로 다음 계획을 고칩니다.</div>'
         '<div class="gj-points"><span>정보가 분리된 에이전트</span><span>근거 번호가 붙은 빨간펜</span>'
-        '<span>pytest로 확인하는 과제</span></div></div>',
+        '<span>실제 제출로 확인하는 진도</span></div></div>',
         unsafe_allow_html=True)
 
 

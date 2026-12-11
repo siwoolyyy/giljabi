@@ -1,0 +1,16 @@
+[Unit]
+Description=Giljabi Streamlit demo
+After=network-online.target
+
+[Service]
+User=ubuntu
+WorkingDirectory=/home/ubuntu/giljabi
+# GILJABI_PASSWORD=... lives here (chmod 600), not in the repository.
+EnvironmentFile=/etc/giljabi.env
+Environment=PATH=/home/ubuntu/.local/bin:/home/ubuntu/giljabi/.venv/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/home/ubuntu/giljabi/.venv/bin/streamlit run app.py --server.address 0.0.0.0 --server.port 8501 --server.headless true
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target
