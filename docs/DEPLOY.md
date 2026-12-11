@@ -1,4 +1,4 @@
-# 시연 서버 띄우기 (EC2 + CloudFront 기본 도메인)
+# 시연 서버 띄우기 (Amazon Linux 2023 + CloudFront)
 
 발표용으로 `https://xxxx.cloudfront.net` 주소에 길잡이를 띄우는 방법입니다. 도메인을 따로 사지 않아도 되고, HTTPS는 CloudFront 기본 인증서로 무료입니다.
 
@@ -6,11 +6,11 @@
 https://xxxx.cloudfront.net  →  CloudFront  →  EC2 (길잡이, 8501 포트)
 ```
 
-> ⚠️ 길잡이는 원래 개인 컴퓨터용입니다. 서버에 띄우면 비밀번호를 아는 사람은 모두 같은 여정 목록을 보고, 실제 엔진을 고르면 **서버에 로그인한 내 Claude·Codex 계정**을 씁니다. 코드 과제 채점은 제출 코드를 서버에서 실행합니다. 발표 기간에만 켜 두고 비밀번호는 청중에게만 알려 주세요.
+비밀번호를 공유한 참여자는 같은 시연 여정 목록을 보고, **서버에 로그인한 Claude·Codex 계정**의 사용량을 사용합니다. 시연에는 공개 가능한 입력만 사용하고 비밀번호는 참가자에게 별도로 전달하세요.
 
 ## 1. EC2 만들기
 
-- AMI: Ubuntu 24.04, 인스턴스: **t3.small** (메모리 2GB)
+- AMI는 **Amazon Linux 2023**을 사용합니다. 앱은 `ec2-user` 계정으로 실행합니다.
 - **Elastic IP**를 붙입니다. 붙이지 않으면 껐다 켤 때 주소가 바뀌어 CloudFront 설정을 다시 해야 합니다.
 - 보안 그룹 인바운드:
   - SSH 22: 내 IP만
@@ -19,34 +19,30 @@ https://xxxx.cloudfront.net  →  CloudFront  →  EC2 (길잡이, 8501 포트)
 ## 2. 앱 설치
 
 ```bash
-sudo apt update && sudo apt install -y python3-venv git
-git clone https://github.com/siwoolyyy/giljabi.git
-cd giljabi
-python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt
+sudo dnf install -y git python3.11 python3.11-pip bubblewrap openssl
+git clone https://github.com/siwoolyyy/giljabi.git /home/ec2-user/giljabi-live
+cd /home/ec2-user/giljabi-live
+python3.11 -m venv .venv
+.venv/bin/python -m pip install -r requirements.txt
 ```
 
-실제 엔진도 쓰려면 서버에 Claude Code와 Codex CLI를 설치하고 로그인합니다 (`ubuntu` 사용자로).
+같은 `ec2-user` 계정으로 Claude Code와 Codex CLI를 설치하고 로그인합니다. 이미 설치한 CLI는 해당 설치 명령을 건너뛰세요.
 
 ```bash
-curl -fsSL https://claude.ai/install.sh | bash     # Claude Code
-claude                                               # 안내에 따라 로그인 후 종료
-sudo apt install -y nodejs npm && sudo npm install -g @openai/codex
-codex login --device-auth                            # 브라우저에서 코드 입력
+curl -fsSL https://claude.ai/install.sh | bash
+curl -fsSL https://chatgpt.com/codex/install.sh | sh
+claude auth login
+codex login --device-auth
 ```
 
-## 3. 비밀번호 설정과 상시 실행
+## 3. 비밀번호 설정
 
 ```bash
-echo 'GILJABI_PASSWORD=여기에-비밀번호' | sudo tee /etc/giljabi.env
-sudo chmod 600 /etc/giljabi.env
-sudo cp deploy/giljabi.service /etc/systemd/system/
-sudo systemctl daemon-reload
-sudo systemctl enable --now giljabi
-systemctl status giljabi          # active (running) 이면 성공
+sudo install -d -m 700 /etc/giljabi
+sudo bash -c 'umask 077; set -C; openssl rand -hex 16 > /etc/giljabi/demo-password'
 ```
 
-`GILJABI_PASSWORD`가 없으면 비밀번호 화면 없이 열립니다.
+비밀번호 파일이 이미 있다면 생성 명령을 건너뛰세요. 시연 앱은 systemd 자격 증명 파일에서 비밀번호를 읽으며, 비밀번호가 설정되지 않으면 여정 화면을 열지 않습니다.
 
 ## 4. CloudFront 배포 만들기
 
@@ -60,15 +56,32 @@ systemctl status giljabi          # active (running) 이면 성공
 | Origin request policy | **AllViewer** |
 | WAF | 사용 안 함 (시연용) |
 
-배포가 끝나면(수 분) `https://xxxx.cloudfront.net`으로 접속합니다. Streamlit의 실시간 연결(WebSocket)은 CloudFront가 그대로 지원합니다. 캐시를 켜면 화면이 깨지므로 CachingDisabled는 꼭 지켜 주세요.
+배포에 표시된 호스트 이름을 `STREAMLIT_BROWSER_SERVER_ADDRESS`에 입력합니다. `https://`와 경로를 빼고 호스트 이름만 넣으세요. 설치할 서비스는 기본 엔진을 `claude-code+codex`로 설정합니다. 채점 프로세스는 Bubblewrap을 사용해 작업 파일과 네트워크 접근을 제한합니다.
+
+```bash
+printf 'STREAMLIT_BROWSER_SERVER_ADDRESS=%s\n' 'xxxx.cloudfront.net' | sudo tee /etc/giljabi/streamlit.env
+sudo install -m 644 deploy/giljabi.service /etc/systemd/system/giljabi.service
+sudo systemctl daemon-reload
+sudo systemctl enable --now giljabi
+curl -fsS http://127.0.0.1:8501/_stcore/health
+```
+
+`https://xxxx.cloudfront.net`에서 비밀번호를 입력해 여정 화면을 확인합니다. Streamlit의 실시간 연결(WebSocket)에 필요한 요청 헤더를 위 표의 AllViewer 정책이 전달합니다.
 
 ## 5. 코드 업데이트 반영
 
 ```bash
-cd ~/giljabi && git pull && sudo systemctl restart giljabi
+cd /home/ec2-user/giljabi-live
+git pull --ff-only origin main
+.venv/bin/python -m pip install -r requirements.txt
+sudo install -m 644 deploy/giljabi.service /etc/systemd/system/giljabi.service
+sudo systemctl daemon-reload
+sudo systemctl restart giljabi
 ```
+
+서비스 로그는 `sudo journalctl -u giljabi -n 50`에서 확인합니다. 여정 데이터는 `data/`에 있으므로 업데이트 전에 별도로 백업할 수 있습니다.
 
 ## 비용과 정리
 
-- 주로 EC2(t3.small)와 퍼블릭 IPv4 요금이 나옵니다. CloudFront는 시연 정도의 트래픽이면 무료 사용량 안에 들어갑니다.
-- 발표가 끝나면 CloudFront 배포를 비활성화하고 삭제한 뒤, EC2를 종료하고 **Elastic IP를 해제**하세요. 해제하지 않은 Elastic IP는 계속 요금이 나옵니다.
+- 비용은 EC2 유형, 가동 시간, EBS, 공인 IPv4, CloudFront 요금제와 AI 계정 사용량에 따라 달라집니다.
+- 시연을 끝내면 `sudo systemctl disable --now giljabi`로 앱을 종료할 수 있습니다. EC2와 배포를 시연 전용으로 만들었다면 보존할 데이터를 백업한 뒤 해당 리소스를 정리하세요.

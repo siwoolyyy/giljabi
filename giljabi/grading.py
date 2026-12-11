@@ -2,13 +2,45 @@
 from __future__ import annotations
 
 import os
+import shutil
+import stat
 import subprocess
 import sys
+import tempfile
 import xml.etree.ElementTree as ET
 from datetime import datetime, timezone
 from pathlib import Path
 
 from .schemas import Task, TaskResult
+
+
+_MAX_REPORT_BYTES = 8 * 1024 * 1024
+
+
+def _pytest_command(run_dir: Path, test_name: str) -> list[str]:
+    if os.environ.get("GILJABI_ISOLATE_GRADING") == "1":
+        # The only writable host mount is this submission's temporary directory.
+        # Bind the interpreter and dependencies without exposing the user's home.
+        prefix = [
+            "/usr/bin/bwrap", "--unshare-all", "--unshare-user", "--disable-userns",
+            "--die-with-parent", "--cap-drop", "ALL",
+            "--ro-bind", "/usr", "/usr",
+            "--symlink", "usr/bin", "/bin", "--symlink", "usr/lib", "/lib",
+            "--symlink", "usr/lib64", "/lib64",
+            "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp",
+            "--ro-bind", sys.prefix, "/venv", "--bind", str(run_dir), "/work",
+            "--chdir", "/work", "--setenv", "HOME", "/tmp",
+            "--setenv", "PATH", "/venv/bin:/usr/bin",
+            "/usr/bin/prlimit", "--cpu=55", "--as=1073741824", f"--fsize={_MAX_REPORT_BYTES}", "--",
+        ]
+        python, workdir = "/venv/bin/python", Path("/work")
+    else:
+        prefix, python, workdir = [], sys.executable, run_dir
+    return prefix + [
+        python, "-m", "pytest", "-q", "-p", "no:cacheprovider",
+        f"--rootdir={workdir}", f"--confcutdir={workdir}",
+        f"--junitxml={workdir / 'result.xml'}", test_name,
+    ]
 
 
 def grade(task: Task, observed: str | int | Path | None, test_dir: Path | None = None,
@@ -20,8 +52,6 @@ def grade(task: Task, observed: str | int | Path | None, test_dir: Path | None =
         source = Path(observed) if observed is not None else None
         if source is None or not source.is_file():
             return TaskResult(task.id, False, "0/0", now, "제출 파일 없음")
-        import tempfile
-        import shutil
         with tempfile.TemporaryDirectory() as temporary:
             run_dir = Path(temporary)
             shutil.copy2(source, run_dir / Path(task.practice_file).name)
@@ -32,13 +62,15 @@ def grade(task: Task, observed: str | int | Path | None, test_dir: Path | None =
                        PYTHONDONTWRITEBYTECODE="1")
             report = run_dir / "result.xml"
             try:
-                proc = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider",
-                                       f"--rootdir={run_dir}", f"--confcutdir={run_dir}",
-                                       f"--junitxml={report}", Path(task.test_file).name],
-                                      cwd=run_dir, capture_output=True, text=True, timeout=timeout,
-                                      env=env)
-                log = (proc.stdout + proc.stderr)[-20000:]
-                if report.is_file():
+                with tempfile.TemporaryFile() as output:
+                    proc = subprocess.run(_pytest_command(run_dir, Path(task.test_file).name),
+                                          cwd=run_dir, stdout=output, stderr=subprocess.STDOUT,
+                                          timeout=timeout, env=env)
+                    output.seek(max(0, output.tell() - 20000))
+                    log = output.read().decode("utf-8", errors="replace")
+                report_stat = report.lstat() if report.exists() else None
+                if (report_stat and stat.S_ISREG(report_stat.st_mode)
+                        and report_stat.st_size <= _MAX_REPORT_BYTES):
                     root = ET.parse(report).getroot()
                     cases = list(root.iter("testcase"))
                     total = len(cases)

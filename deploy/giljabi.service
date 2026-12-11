@@ -1,16 +1,24 @@
 [Unit]
-Description=Giljabi Streamlit demo
+Description=Giljabi live demo
+Wants=network-online.target
 After=network-online.target
 
 [Service]
-User=ubuntu
-WorkingDirectory=/home/ubuntu/giljabi
-# GILJABI_PASSWORD=... lives here (chmod 600), not in the repository.
-EnvironmentFile=/etc/giljabi.env
-Environment=PATH=/home/ubuntu/.local/bin:/home/ubuntu/giljabi/.venv/bin:/usr/local/bin:/usr/bin:/bin
-ExecStart=/home/ubuntu/giljabi/.venv/bin/streamlit run app.py --server.address 0.0.0.0 --server.port 8501 --server.headless true
-Restart=always
+User=ec2-user
+WorkingDirectory=/home/ec2-user/giljabi-live
+LoadCredential=giljabi-password:/etc/giljabi/demo-password
+Environment=PATH=/home/ec2-user/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=GILJABI_REAL_ENGINES_ONLY=1
+Environment=GILJABI_ISOLATE_GRADING=1
+Environment=GILJABI_DATA=/home/ec2-user/giljabi-live/data
+EnvironmentFile=/etc/giljabi/streamlit.env
+ExecStartPre=/usr/bin/test -x /usr/bin/bwrap
+ExecStart=/home/ec2-user/giljabi-live/.venv/bin/python -m streamlit run app.py --server.address 0.0.0.0 --server.port 8501 --server.headless true --browser.serverPort 443 --browser.gatherUsageStats false
+Restart=on-failure
 RestartSec=3
+UMask=0077
+TasksMax=192
+IPAddressDeny=169.254.169.254/32 fd00:ec2::254/128
 
 [Install]
 WantedBy=multi-user.target

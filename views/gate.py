@@ -3,13 +3,24 @@ from __future__ import annotations
 
 import hmac
 import os
+from pathlib import Path
 
 import streamlit as st
 
 
 def password_ok() -> bool:
-    """True when no password is configured or this browser session already entered it."""
+    """Allow a verified session, or a local run without a configured password."""
+    live_mode = os.environ.get("GILJABI_REAL_ENGINES_ONLY") == "1"
+    credentials = os.environ.get("CREDENTIALS_DIRECTORY")
     expected = os.environ.get("GILJABI_PASSWORD", "")
+    if live_mode and credentials:
+        try:
+            expected = (Path(credentials) / "giljabi-password").read_text(encoding="utf-8").strip()
+        except (OSError, UnicodeError):
+            expected = ""
+    if live_mode and not expected:
+        st.error("시연 서버 비밀번호가 설정되지 않았습니다.")
+        return False
     if not expected or st.session_state.get("gj_unlocked"):
         return True
     st.markdown(

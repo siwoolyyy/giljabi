@@ -1,6 +1,7 @@
 """Human-facing flow from a new goal through a two week path."""
 from __future__ import annotations
 
+import os
 from datetime import date
 
 import streamlit as st
@@ -49,7 +50,10 @@ def _difference() -> None:
 def _home() -> None:
     st.header("새 여정 시작")
     st.caption("목표만 적으면 됩니다. 처음 질문은 모두 건너뛸 수 있습니다.")
-    engine = st.selectbox("엔진", ENGINES, index=0, help="mock은 예시 데이터로 비용 없이 작동합니다.")
+    real_only = os.environ.get("GILJABI_REAL_ENGINES_ONLY") == "1"
+    engines = ENGINES[1:] if real_only else ENGINES
+    default_engine = "claude-code+codex" if real_only else "mock"
+    engine = st.selectbox("엔진", engines, index=engines.index(default_engine))
     lineup: dict[str, str] = {}
     if engine == "claude-code+codex":
         st.caption("에이전트별 엔진 (로그인된 Claude Code·Codex 사용). 발자국 읽는 이·앞서 다녀온 이·두 검토자는 "
@@ -67,7 +71,7 @@ def _home() -> None:
             st.error("목표를 입력해 주세요.")
         else:
             journey = ui.new_journey(goal, answers, engine, lineup)
-            st.session_state.journey = journey
+            st.session_state.switch_to = journey
             _launch(journey, "footprint")
     existing = ui.journeys()
     if existing:
@@ -75,7 +79,7 @@ def _home() -> None:
         for journey in existing:
             record = load_json(journey, "record.json")
             if st.button(f"{record['goal']} · {journey}", key=f"open_{journey}"):
-                st.session_state.journey = journey
+                st.session_state.switch_to = journey
                 _jump()
     _difference()
 
@@ -246,7 +250,7 @@ def _task(journey: str, week: int, task, result: dict | None) -> None:
                 st.code(result["test_log"])
     observed = None
     if task.criterion_type == "test":
-        st.warning("AI가 생성한 pytest 테스트 코드를 내 컴퓨터에서 자동 실행합니다. 제출 전 아래 파일 내용을 확인하세요.")
+        st.warning("AI가 생성한 pytest 테스트 코드를 앱을 실행하는 컴퓨터에서 자동 실행합니다. 제출 전 아래 파일 내용을 확인하세요.")
         root = journey_dir(journey) / "exercises" / f"week{week}"
         for filename in (task.practice_file, task.test_file):
             if filename:
@@ -407,7 +411,8 @@ def render_app() -> None:
         else:
             journey = selected
             st.session_state.journey = journey
-        test_mode = st.toggle("테스트 모드", key="test_mode", help="별도 연습용 여정에서 가짜 결과를 만듭니다.")
+        test_mode = os.environ.get("GILJABI_REAL_ENGINES_ONLY") != "1" and st.toggle(
+            "테스트 모드", key="test_mode", help="별도 연습용 여정에서 가짜 결과를 만듭니다.")
         compare_mode = st.toggle("비교 모드", key="compare_mode", help="단일 에이전트와 길잡이 v2를 나란히 봅니다.")
         if journey and test_mode and ui.exists(journey, "tasks_week1.json"):
             st.caption("원본을 보존하고 별도 연습용 여정에서 백그라운드로 실행합니다.")

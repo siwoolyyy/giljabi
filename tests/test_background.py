@@ -1,11 +1,16 @@
 """Subprocess and submission safety checks missing from the UI-only test path."""
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 from streamlit.testing.v1 import AppTest
 
 from giljabi import jobs, pipeline, ui
 from giljabi.store import journey_dir, load_json
+
+
+APP_PATH = Path(__file__).resolve().parents[1] / "app.py"
 
 
 def test_real_subprocess_registers_footprint(tmp_path, monkeypatch):
@@ -21,7 +26,7 @@ def test_real_subprocess_registers_footprint(tmp_path, monkeypatch):
 def test_app_background_footprint(tmp_path, monkeypatch):
     monkeypatch.setenv("GILJABI_DATA", str(tmp_path))
     monkeypatch.delenv("GILJABI_SYNC_JOBS", raising=False)
-    app = AppTest.from_file("app.py", default_timeout=30).run()
+    app = AppTest.from_file(APP_PATH, default_timeout=30).run()
     next(widget for widget in app.text_input if widget.label == "해보고 싶은 것").set_value("백그라운드 앱")
     next(button for button in app.button if button.label == "여정 시작").click().run()
     journey = app.session_state["journey"]
@@ -32,7 +37,7 @@ def test_app_background_footprint(tmp_path, monkeypatch):
     while time.monotonic() < deadline and jobs.read_status(journey)["state"] == "running":
         time.sleep(0.1)
     assert jobs.read_status(journey)["state"] == "done"
-    reopened = AppTest.from_file("app.py", default_timeout=30).run()
+    reopened = AppTest.from_file(APP_PATH, default_timeout=30).run()
     next(widget for widget in reopened.selectbox if widget.label == "여정 선택").set_value(journey).run()
     assert not reopened.exception
     assert any("웹에 보낼 질문 승인" in heading.value for heading in reopened.header)

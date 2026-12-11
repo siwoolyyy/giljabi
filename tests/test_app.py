@@ -2,11 +2,15 @@
 from __future__ import annotations
 
 import time
+from pathlib import Path
 
 from streamlit.testing.v1 import AppTest
 
 from giljabi import jobs, mock_data, ui
 from giljabi.store import load_json
+
+
+APP_PATH = Path(__file__).resolve().parents[1] / "app.py"
 
 
 def _button(app: AppTest, label: str):
@@ -36,7 +40,7 @@ def _wait_done(journey: str) -> None:
 def test_mock_journey_in_streamlit(tmp_path, monkeypatch):
     monkeypatch.setenv("GILJABI_DATA", str(tmp_path))
     monkeypatch.setenv("GILJABI_SYNC_JOBS", "1")
-    app = AppTest.from_file("app.py", default_timeout=60).run()
+    app = AppTest.from_file(APP_PATH, default_timeout=60).run()
     _assert_clean(app)
     _widget(app.text_input, "해보고 싶은 것").set_value("PyTorch 기초 공부")
     _button(app, "여정 시작").click().run()
@@ -93,8 +97,8 @@ def test_mock_journey_in_streamlit(tmp_path, monkeypatch):
     _button(app, "다음 2주 계획 확정").click().run()
     assert load_json(practice, "confirmed_plan_c2.json")["version"] == 2
     # A new app session recovers the journey from its persisted folder.
-    reopened = AppTest.from_file("app.py", default_timeout=60).run()
-    _widget(reopened.selectbox, "journey_selection").set_value(practice).run()
+    reopened = AppTest.from_file(APP_PATH, default_timeout=60).run()
+    _widget(reopened.button, f"open_{practice}").click().run()
     _assert_clean(reopened)
     assert any("걸어온 길" in heading.value for heading in reopened.header)
 
@@ -114,7 +118,7 @@ def test_dead_running_job_shows_retry(tmp_path, monkeypatch):
     journey = ui.new_journey("죽은 작업", {}, "mock")
     save_json(journey, "status.json", {"stage": "footprint", "state": "running", "pid": 999999,
                                        "message": "시작 중"})
-    app = AppTest.from_file("app.py", default_timeout=60).run()
+    app = AppTest.from_file(APP_PATH, default_timeout=60).run()
     _widget(app.selectbox, "journey_selection").set_value(journey).run()
     _assert_clean(app)
     assert any("작업이 중단되었습니다" in error.value for error in app.error)
@@ -130,7 +134,7 @@ def test_failed_stage_visible_on_tasks_and_history(tmp_path, monkeypatch):
     journey = ui.new_journey("실패 표시", {}, "mock")
     save_json(journey, "tasks_week1.json", {"week": 1, "tasks": []})
     save_json(journey, "status.json", {"stage": "weekly", "state": "error", "error": "sample failure"})
-    app = AppTest.from_file("app.py", default_timeout=30).run()
+    app = AppTest.from_file(APP_PATH, default_timeout=30).run()
     _widget(app.selectbox, "journey_selection").set_value(journey).run()
     _assert_clean(app)
     assert any("weekly 단계 실패" in error.value for error in app.error)
@@ -159,7 +163,7 @@ def test_week2_screen_shows_checked_adjustments(tmp_path, monkeypatch):
     pipeline.tasks(journey)
     pipeline.fill_demo_results(journey, 1)
     pipeline.weekly(journey)
-    app = AppTest.from_file("app.py", default_timeout=30).run()
+    app = AppTest.from_file(APP_PATH, default_timeout=30).run()
     _widget(app.selectbox, "journey_selection").set_value(journey).run()
     _assert_clean(app)
     assert any("2주차 과제" in heading.value for heading in app.header)
@@ -169,7 +173,7 @@ def test_week2_screen_shows_checked_adjustments(tmp_path, monkeypatch):
 def test_password_gate_blocks_until_correct(tmp_path, monkeypatch):
     monkeypatch.setenv("GILJABI_DATA", str(tmp_path))
     monkeypatch.setenv("GILJABI_PASSWORD", "demo-1234")
-    app = AppTest.from_file("app.py", default_timeout=30).run()
+    app = AppTest.from_file(APP_PATH, default_timeout=30).run()
     _assert_clean(app)
     assert not any(widget.label == "해보고 싶은 것" for widget in app.text_input)
     _widget(app.text_input, "비밀번호").set_value("wrong")
@@ -179,3 +183,24 @@ def test_password_gate_blocks_until_correct(tmp_path, monkeypatch):
     _button(app, "들어가기").click().run()
     _assert_clean(app)
     assert any(widget.label == "해보고 싶은 것" for widget in app.text_input)
+
+
+def test_live_mode_requires_password_and_selects_real_engine(tmp_path, monkeypatch):
+    monkeypatch.setenv("GILJABI_DATA", str(tmp_path / "data"))
+    monkeypatch.setenv("GILJABI_REAL_ENGINES_ONLY", "1")
+    monkeypatch.setenv("CREDENTIALS_DIRECTORY", str(tmp_path))
+    monkeypatch.delenv("GILJABI_PASSWORD", raising=False)
+    app = AppTest.from_file(APP_PATH).run()
+    _assert_clean(app)
+    assert any("비밀번호가 설정되지 않았습니다" in error.value for error in app.error)
+    assert not app.selectbox
+
+    (tmp_path / "giljabi-password").write_text("test-password\n", encoding="utf-8")
+    app.run()
+    _widget(app.text_input, "비밀번호").set_value("test-password")
+    _button(app, "들어가기").click().run()
+    _assert_clean(app)
+    engine = _widget(app.selectbox, "엔진")
+    assert engine.value == "claude-code+codex"
+    assert "mock" not in engine.options
+    assert not any(toggle.key == "test_mode" for toggle in app.toggle)
