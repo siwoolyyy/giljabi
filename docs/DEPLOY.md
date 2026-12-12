@@ -26,6 +26,13 @@ python3.11 -m venv .venv
 .venv/bin/python -m pip install -r requirements.txt
 ```
 
+PyTorch 코드 과제를 채점할 서버에는 같은 가상환경에 CPU용 PyTorch도 설치합니다. 격리 채점은 이 가상환경을 읽기 전용으로 마운트하므로, 채점 중 패키지를 내려받을 필요가 없습니다.
+
+```bash
+.venv/bin/python -m pip install 'torch==2.14.1' --index-url https://download.pytorch.org/whl/cpu
+.venv/bin/python -c 'import torch; print(torch.__version__)'
+```
+
 같은 `ec2-user` 계정으로 Claude Code와 Codex CLI를 설치하고 로그인합니다. 이미 설치한 CLI는 해당 설치 명령을 건너뛰세요.
 
 ```bash
@@ -80,6 +87,8 @@ sudo systemctl restart giljabi
 ```
 
 서비스 로그는 `sudo journalctl -u giljabi -n 50`에서 확인합니다. 여정 데이터는 `data/`에 있으므로 업데이트 전에 별도로 백업할 수 있습니다.
+
+앱 자체 테스트는 `.venv/bin/python -m pytest -q tests`로 실행하세요. `data/` 아래에 있는 사용자 과제는 미완성 풀이에서 실패하도록 구성되어 있습니다.
 
 ## 비용과 정리
 
